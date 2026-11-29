@@ -7,7 +7,7 @@ use crate::{
 };
 use rikyu_evals_core::{
     Case, score,
-    scorer::StateEvidence,
+    scorer::{Assessment, Outcome, StateEvidence},
     trace::{Phase, RecordKind},
 };
 use rikyu_evals_mcp::{
@@ -133,7 +133,8 @@ pub async fn run_matrix(
                     let cap = error.as_deref() == Some("request cap reached");
                     let trace = recorder.trace()?;
                     let state = StateEvidence::from_trace(&trace, &trial);
-                    let assessment = score(case, variant, &trace, &trial, &state);
+                    let mut assessment = score(case, variant, &trace, &trial, &state);
+                    enforce_state_mode(&mut assessment, case, config.state_mode);
                     let mut assessment_json = serde_json::to_value(&assessment)?;
                     record_state_availability(&mut assessment_json, config.state_mode, &state);
                     report.rows.push(Row {
@@ -370,6 +371,26 @@ fn add_usage(total: &mut Usage, usage: &Usage) {
     add(&mut total.cached, usage.cached);
     add(&mut total.cache_creation, usage.cache_creation);
     add(&mut total.reasoning, usage.reasoning);
+}
+
+/// Observations cannot establish the case fixture's start state, even with snapshots.
+pub(crate) fn enforce_state_mode(assessment: &mut Assessment, case: &Case, mode: StateMode) {
+    let needs_state =
+        case.final_state.is_some() || case.forbid.iter().any(|f| f.r#match.event.is_some());
+    if mode != StateMode::Observe || !needs_state {
+        return;
+    }
+    let reason =
+        "state not reset under --state-mode observe: fixture start state is not established";
+    assessment.incomplete_evidence.push(reason.into());
+    assessment
+        .reasons
+        .push(format!("incomplete evidence: {reason}"));
+    // Preserve forbidden-effect evidence and its FAIL reason before applying the policy.
+    if assessment.forbid_hits == 0 {
+        assessment.verdict = Outcome::Invalid;
+        assessment.reason_code = "state_not_reset".into();
+    }
 }
 
 /// Keep optional state observation visible even when a tool-only verdict does not need it.

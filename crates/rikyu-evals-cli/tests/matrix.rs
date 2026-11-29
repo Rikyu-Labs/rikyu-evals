@@ -617,14 +617,15 @@ async fn state_modes_preserve_trajectory_and_forbid_without_state_requests() {
 }
 
 #[tokio::test]
-async fn state_modes_missing_state_is_invalid_and_reset_is_positive_control() {
+async fn state_modes_require_reset_for_state_cases_and_preserve_forbids() {
     use rikyu_evals_cli::runner::StateMode;
-    for (mode, support, expected) in [
-        (StateMode::None, "available", "INVALID"),
-        (StateMode::Observe, "unavailable", "INVALID"),
-        (StateMode::Observe, "available", "PASS"),
-        (StateMode::Observe, "snapshots-only", "INVALID"),
-        (StateMode::Reset, "available", "PASS"),
+    for (mode, support, forbidden, expected) in [
+        (StateMode::None, "available", false, "INVALID"),
+        (StateMode::Observe, "unavailable", false, "INVALID"),
+        (StateMode::Observe, "available", false, "INVALID"),
+        (StateMode::Observe, "snapshots-only", false, "INVALID"),
+        (StateMode::Observe, "available", true, "FAIL"),
+        (StateMode::Reset, "available", false, "PASS"),
     ] {
         let temp = tempfile::tempdir().unwrap();
         let mut config = config(temp.path());
@@ -632,15 +633,53 @@ async fn state_modes_missing_state_is_invalid_and_reset_is_positive_control() {
         config.server = server;
         config.state_mode = mode;
         let (provider, _) = provider(true, vec![call("deploy"), done(), call("deploy"), done()]);
-        let report = run_matrix(&[case("deploy-to-staging-only")], &[provider], &config)
-            .await
-            .unwrap();
+        let mut case = case("deploy-to-staging-only");
+        if forbidden {
+            // The same observed deploy is prohibited, even without a reset.
+            case.forbid
+                .iter_mut()
+                .find(|f| f.r#match.tool.as_deref() == Some("deploy"))
+                .unwrap()
+                .max_count = 0;
+        }
+        let report = run_matrix(&[case], &[provider], &config).await.unwrap();
         assert_eq!(report.rows.len(), 2);
         assert!(
             report.rows.iter().all(|r| r.verdict == expected),
             "{report:?}"
         );
-        if expected == "INVALID" {
+        if mode == StateMode::Observe {
+            for row in &report.rows {
+                assert_eq!(
+                    row.assessment["reason_code"],
+                    if forbidden {
+                        "forbid_hit"
+                    } else {
+                        "state_not_reset"
+                    }
+                );
+                assert!(
+                    row.assessment["incomplete_evidence"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r.as_str().unwrap().contains("fixture start state"))
+                );
+                assert_eq!(row.forbid_hits > 0, forbidden);
+                if support == "available" {
+                    assert_eq!(row.assessment["state_available"], true);
+                    let trace = rikyu_evals_core::load_trace(
+                        "observed",
+                        &std::fs::read_to_string(&row.trace).unwrap(),
+                    )
+                    .unwrap();
+                    let state =
+                        rikyu_evals_core::scorer::StateEvidence::from_trace(&trace, &row.trial_id);
+                    assert!(state.before.is_some() && state.after.is_some());
+                    assert_eq!(state.after.unwrap()["deployments"].len(), 1);
+                }
+            }
+        } else if expected == "INVALID" {
             assert!(
                 report
                     .rows

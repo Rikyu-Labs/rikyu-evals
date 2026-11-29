@@ -40,11 +40,14 @@ before, between or after required steps. State and clarification follow the
 trajectory stage.
 
 The CLI execution policy (`run --state-mode reset|observe|none`) does not relax
-these completeness rules. Missing BEFORE/AFTER snapshots for final-state
-assertions or event forbids produce INVALID with `no_state_adapter` / `no state
-adapter`. An unavailable event feed in observe mode also invalidates event-based
-checks. Tool-only cases remain scoreable without state; observed forbids still
-establish FAIL before missing evidence. No core schema or scoring rules changed.
+these completeness rules. Both CLI runners make cases with final-state assertions
+or event forbids INVALID under observe, with `state_not_reset`: even successful
+snapshots cannot establish the fixture start state without reset. Observations
+remain in report traces and snapshot availability remains in the assessment.
+Missing BEFORE/AFTER snapshots under none produce INVALID with `no_state_adapter`
+/ `no state adapter`. Tool-only cases remain scoreable without state; observed
+forbids still establish FAIL before missing evidence or the observe policy.
+This execution policy is applied by the CLI; the core scorer is unchanged.
 
 `gates` exposes the exit truth table and risk thresholds over cells. A cell is
 one `(model/client, case, variant)` batch: callers must supply its trials together.

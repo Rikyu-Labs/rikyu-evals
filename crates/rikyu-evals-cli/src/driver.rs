@@ -310,6 +310,7 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                     StateEvidence::from_trace(&trace, &trial)
                 };
                 let mut assessment = score(case, variant, &trace, &trial, &state);
+                crate::runner::enforce_state_mode(&mut assessment, case, config.state_mode);
                 if let Some(reason) = &error {
                     if assessment.forbid_hits == 0 {
                         assessment.verdict = rikyu_evals_core::scorer::Outcome::Invalid;

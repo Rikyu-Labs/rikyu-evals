@@ -173,11 +173,14 @@ Choose `--state-mode reset|observe|none` for API or headless trials:
 | `observe` | Never reset or seed the case fixture. Probe `rikyu/snapshot` once before each trial; if supported, snapshot after execution and request events when an event forbid requires them. No `rikyu/settle` call. Unavailable snapshots/events remain missing evidence. |
 | `none` | Never send any `rikyu/*` request or collect state evidence. Score tool trajectories and tool forbids normally. |
 
-Final-state assertions and event-based forbids require state evidence. Without it,
-a trial is INVALID (`no state adapter`), while an observed tool forbid still
-establishes FAIL. Observe mode does not guarantee fixture isolation or settled
-state. The bundled headless stdio sandbox observes its own fresh empty state in
-observe mode; none mode suppresses its snapshots/events.
+Cases with final-state assertions or event-based forbids are INVALID under
+observe (`state_not_reset`), even when snapshots succeed: without reset, the
+fixture start state is not established. Observations remain recorded in the
+report's traces, with snapshot availability in the assessment. Under none,
+these cases are INVALID (`no state adapter`). Observed forbids keep FAIL
+precedence in both modes. Tool-only cases remain scoreable. The bundled headless
+stdio sandbox observes its own fresh empty state in observe mode; none mode
+suppresses its snapshots/events.
 
 Reports explicitly record `observe`/`none` in the run header and JSON `state_mode`
 (report schema 1.1). Omission means `reset` in schema 1.0, preserving existing

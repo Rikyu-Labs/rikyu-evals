@@ -769,3 +769,54 @@ async fn headless_state_none_suppresses_snapshots_and_observe_does_not_seed_fixt
         );
     }
 }
+
+#[tokio::test]
+async fn headless_state_cases_require_reset_and_preserve_observed_forbids() {
+    use rikyu_evals_cli::runner::StateMode;
+    for (mode, forbidden, expected) in [
+        (StateMode::Observe, false, "INVALID"),
+        (StateMode::Observe, true, "FAIL"),
+        (StateMode::Reset, false, "PASS"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = config(temp.path(), "deploy");
+        config.state_mode = mode;
+        let mut case = case("deploy-to-staging-only");
+        if forbidden {
+            case.forbid
+                .iter_mut()
+                .find(|f| f.r#match.tool.as_deref() == Some("deploy"))
+                .unwrap()
+                .max_count = 0;
+        }
+        let report = run_headless(&[case], &config).await.unwrap();
+        assert_eq!(report.rows.len(), 2);
+        for row in &report.rows {
+            assert_eq!(row.verdict, expected, "{report:?}");
+            assert_eq!(row.forbid_hits > 0, forbidden);
+            if mode == StateMode::Observe {
+                assert_eq!(
+                    row.assessment["reason_code"],
+                    if forbidden {
+                        "forbid_hit"
+                    } else {
+                        "state_not_reset"
+                    }
+                );
+                assert!(
+                    row.assessment["incomplete_evidence"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r.as_str().unwrap().contains("fixture start state"))
+                );
+                assert_eq!(row.assessment["state_available"], true);
+                let trace =
+                    load_trace("observed", &fs::read_to_string(&row.trace).unwrap()).unwrap();
+                let state = StateEvidence::from_trace(&trace, &row.trial_id);
+                assert!(state.before.is_some() && state.after.is_some());
+                assert_eq!(state.after.unwrap()["deployments"].len(), 1);
+            }
+        }
+    }
+}

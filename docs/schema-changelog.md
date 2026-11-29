@@ -50,6 +50,11 @@ API and headless reports for `run --state-mode observe|none` declare schema 1.1
 and add `state_mode` (`observe` or `none`) plus a Markdown run-header line.
 Each nondefault trial assessment records `state_available`; unavailable evidence
 also carries `state_unavailable_reason`, including for otherwise passing tool-only cases.
+Under observe, assessments for cases with final-state assertions or event forbids
+carry `state_not_reset` and INVALID even when `state_available` is true: the
+fixture start state is not established. An observed forbid retains FAIL and
+`forbid_hit`; the missing reset is still listed in `incomplete_evidence` and
+`reasons`. Snapshot records remain in the report's traces.
 Schema 1.0 reports omit this field and mean `reset`; default runs retain exact
 legacy output bytes. Readers default an absent field to reset and retain the
 field when regenerating reports. This compatibility representation avoids

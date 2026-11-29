@@ -37,11 +37,14 @@ With the default `--state-mode reset`, every API trial connects through `rikyu-e
 
 `--state-mode observe` skips reset and settle, probes `rikyu/snapshot` before a
 trial, and captures AFTER only when the probe succeeded. Event-based forbids also
-require `rikyu/events`; an unsupported event feed makes that trial INVALID.
+request `rikyu/events`. Cases with final-state assertions or event forbids are
+INVALID (`state_not_reset`) even when snapshots and events succeed, because
+without reset the fixture start state is not established. Observed snapshots
+remain in the report's traces and availability remains in the assessment.
 `--state-mode none` sends no `rikyu/*` methods and records no state. Both modes
-continue tool-trajectory/tool-forbid scoring. Cases with final-state assertions or
-event forbids become INVALID (`no state adapter`) when required state is absent;
-observed forbids keep FAIL precedence. The nondefault mode appears in the run
+continue tool-trajectory/tool-forbid scoring. Under none, cases with final-state
+assertions or event forbids are INVALID (`no state adapter`). Observed forbids
+keep FAIL precedence in both modes. The nondefault mode appears in the run
 header and report JSON (schema 1.1); legacy schema 1.0 omits the field and means
 reset, preserving default bytes. Headless HTTP uses the same observe probe and
 none behavior. The embedded headless sandbox starts empty without fixture seeding
@@ -77,7 +80,7 @@ Offline replay:
 
 Each run reserves a fresh recorder file before spawning the client. The private MCP config points at the sandbox and binds `RIKYU_EVALS_RUN_ID`, trial id, fixture, and trace path through the server environment. No identity tool is added. The eval-only sandbox wrapper records the actual initialize/initialized/listing/call/result traffic and state; it does not synthesize missing handshake or listing evidence. Recorder ownership transfers to the sandbox until the client exits, then back to the driver for final text and optional transcript attempts. Request/notification handler scheduling is synchronized before writing listing evidence.
 
-For HTTP(S) upstreams, use `--server-url URL` with `--client`. The driver keeps the in-process recorder and writes a strict MCP definition containing only `type: http` and a fresh plain loopback `/runs/<token>/mcp` URL. The proxy uses the pinned SDK for HTTP/SSE, forwards tool listing/calls to the verified upstream, and records the client's initialize/initialized, listing, calls and results. Upstream headers (`--server-header-env` or `--server-header-file`) and the optional `--ca-file` path stay outside the client definition, argv and environment. Reports retain only the CA provided marker and digest. Plaintext upstreams must be loopback; TLS failures are INVALID with no plaintext fallback. An upstream URL supplied as `--sandbox` is refused with `direct upstream not supported for headless` before calls. HTTP runs retain the `initialize-v1-streamable-http` profile and require `--allow-unqualified` while the bundled profile is unqualified. In the default reset mode, arbitrary headless HTTP targets supply no automatic state snapshots; choose observe to probe for them, or none to avoid all state methods. Cases needing unavailable state evidence remain INVALID.
+For HTTP(S) upstreams, use `--server-url URL` with `--client`. The driver keeps the in-process recorder and writes a strict MCP definition containing only `type: http` and a fresh plain loopback `/runs/<token>/mcp` URL. The proxy uses the pinned SDK for HTTP/SSE, forwards tool listing/calls to the verified upstream, and records the client's initialize/initialized, listing, calls and results. Upstream headers (`--server-header-env` or `--server-header-file`) and the optional `--ca-file` path stay outside the client definition, argv and environment. Reports retain only the CA provided marker and digest. Plaintext upstreams must be loopback; TLS failures are INVALID with no plaintext fallback. An upstream URL supplied as `--sandbox` is refused with `direct upstream not supported for headless` before calls. HTTP runs retain the `initialize-v1-streamable-http` profile and require `--allow-unqualified` while the bundled profile is unqualified. In the default reset mode, arbitrary headless HTTP targets supply no automatic state snapshots; choose observe to probe for them, or none to avoid all state methods. State-dependent cases remain INVALID under observe even with snapshots, because the fixture start state is not established; an observed forbid still FAILs.
 
 The driver captures final text from the client's JSON `result`, records permission mode/version/date/model, and accepts optional normalized `attempts` with `attempt_id`, `tool`, `args`, `status`, and `transcript_pos`. Core attempt pairing remains unchanged. No transcript means `attempts_observable: false` in run metadata; supplying an attempts array marks it observable, including an empty array. A missing listing or final text is INVALID. An observed forbid still gives FAIL. The timeout kills the isolated process group, including the sandbox child. Client request counts are always `not observable`.
 
