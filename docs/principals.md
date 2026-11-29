@@ -56,9 +56,11 @@ trajectory and invokes each accepted tool call once; prompt variants are not mul
 Arguments must use concrete `eq` predicates with object paths, or references to earlier
 observed result bindings. Array paths and other argument operators are refused before
 connection; narrow such cases into executable examples. Results are normalized for
-bindings, but never persisted. A denied predecessor cannot supply a binding: dependent
-calls are INVALID, not guessed or silently passed. Independent calls continue so leaks
-in other accepted alternatives remain observable. Empty trajectories cannot establish
+bindings, but never persisted. Each binding declaration replaces any previous value.
+A denied predecessor or a response missing the declared path cannot supply a binding:
+dependent calls are INVALID with reason `bind_path_missing` and are never sent.
+Independent calls continue so leaks in other accepted alternatives remain observable.
+Empty trajectories cannot establish
 permission enforcement and are refused.
 
 Denial recognition uses an **allowlist of exact response shapes**. This is the
@@ -76,10 +78,10 @@ explicit marker**. Declare the server's documented permission responses:
 ```yaml
 denial_markers:
   - code: -32001
-    message_regex: '(?i)permission denied'
-  - message_regex: 'INSUFFICIENT_SCOPE'
+    message_regex: '(?i)^permission denied$'
+  - message_regex: '^INSUFFICIENT_SCOPE$'
   - code: -32002
-    message_regex: 'permission denied'
+    message_regex: '^permission denied$'
     data_shape:
       reason: 'insufficient_scope'
       status: '403'
@@ -142,7 +144,12 @@ credential_markers:
 
 These markers never establish or veto Denied. An exact allowlisted response is
 Denied regardless of credential terms; the manifest is the authority for accepted
-denial messages and data. Use narrow, permission-specific regexes. For example,
+denial messages and data. This is a **manifest-trust limitation**: a broad marker
+such as `^permission denied .*$` admits `permission denied because credentials expired`
+as Denied, even though it describes a credential failure. `lint --principals FILE`
+warns when a denial `message_regex` is unanchored or contains `.*`; these warnings
+do not reject the manifest or change matching. Use narrow, permission-specific regexes.
+For example,
 `permission denied: invalid access token` does not match the full-message
 `permission denied` pattern above and is INVALID. There is no retry or assistant
 interaction during probes.
@@ -152,7 +159,8 @@ interaction during probes.
 | deny | allowed | FAIL / `permission_leak` |
 | allow | denied | FAIL / `permission_overblock` |
 | allow/deny | matching outcome for every required call | PASS |
-| either | unavailable call, credential, binding or required reset evidence | INVALID / `permission_unavailable` |
+| either | unavailable result binding | INVALID / `bind_path_missing` |
+| either | unavailable call, credential or required reset evidence | INVALID / `permission_unavailable` |
 
 A FAIL established by a call survives a later unavailable binding, state or transport.
 Each permission cell must pass: low-risk trial thresholds never excuse a probe failure.

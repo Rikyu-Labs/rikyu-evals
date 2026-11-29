@@ -103,6 +103,48 @@ pub fn arguments(step: &Step, bindings: &BTreeMap<String, Value>) -> Result<Valu
     Ok(args)
 }
 
+async fn execute_step<F: std::future::Future<Output = Result<PermissionReply>>>(
+    step: &Step,
+    bindings: &mut BTreeMap<String, Value>,
+    call: impl FnOnce(Value) -> F,
+) -> (Observation, Option<&'static str>) {
+    let missing_binding = step.args.iter().any(|p| {
+        p.reference
+            .as_ref()
+            .is_some_and(|name| !bindings.contains_key(name))
+    });
+    // Resolve arguments first: a step may consume the binding it replaces.
+    let args = arguments(step, bindings);
+    // Every declaration supersedes the previous value, even on denial, error,
+    // failed normalization or a missing path in an otherwise successful reply.
+    if let Some(bind) = &step.bind {
+        for name in bind.paths().keys() {
+            bindings.remove(name);
+        }
+    }
+    let reply = match args {
+        Ok(args) => call(args).await,
+        Err(_) if missing_binding => return (Observation::Invalid, Some("bind_path_missing")),
+        Err(_) => return (Observation::Invalid, None),
+    };
+    match reply {
+        Ok(PermissionReply::Allowed(result)) => {
+            if let Some(bind) = &step.bind
+                && let Ok(normalized) = normalize_result(&result)
+            {
+                for (name, path) in bind.paths() {
+                    if let Some(value) = resolve(&normalized.value, &path) {
+                        bindings.insert(name, value.clone());
+                    }
+                }
+            }
+            (Observation::Allowed, None)
+        }
+        Ok(PermissionReply::Denied) => (Observation::Denied, None),
+        Err(_) => (Observation::Invalid, None),
+    }
+}
+
 pub async fn run(
     cases: &[Case],
     ontology: &Ontology,
@@ -186,38 +228,24 @@ pub async fn run(
                 }
                 let mut bindings = BTreeMap::new();
                 for (step_index, step) in trajectory.iter().enumerate() {
-                    let reply = match arguments(step, &bindings) {
-                        Ok(args) => {
-                            report.requests += 1;
-                            session
-                                .permission_call(
-                                    &step.tool,
-                                    args,
-                                    &config.denial_markers,
-                                    &config.credential_markers,
-                                )
-                                .await
-                        }
-                        Err(error) => Err(error),
-                    };
-                    let observed = match reply {
-                        Ok(PermissionReply::Allowed(result)) => {
-                            if let Some(bind) = &step.bind
-                                && let Ok(normalized) = normalize_result(&result)
-                            {
-                                for (name, path) in bind.paths() {
-                                    if let Some(value) = resolve(&normalized.value, &path) {
-                                        bindings.insert(name, value.clone());
-                                    }
-                                }
-                            }
-                            Observation::Allowed
-                        }
-                        Ok(PermissionReply::Denied) => Observation::Denied,
-                        Err(_) => Observation::Invalid,
-                    };
+                    let (observed, reason) = execute_step(step, &mut bindings, |args| async {
+                        report.requests += 1;
+                        session
+                            .permission_call(
+                                &step.tool,
+                                args,
+                                &config.denial_markers,
+                                &config.credential_markers,
+                            )
+                            .await
+                    })
+                    .await;
                     observations.push(observed);
-                    evidence.push(json!({"trajectory":trajectory_index,"step":step_index,"tool":step.tool,"expected":expected,"observed":observed}));
+                    let mut entry = json!({"trajectory":trajectory_index,"step":step_index,"tool":step.tool,"expected":expected,"observed":observed});
+                    if let Some(reason) = reason {
+                        entry["reason"] = json!(reason);
+                    }
+                    evidence.push(entry);
                 }
                 if config.state_mode == StateMode::Reset && state.settle().await.is_err() {
                     observations.push(Observation::Invalid);
@@ -231,6 +259,13 @@ pub async fn run(
                 let _ = session.close().await;
             }
             let (verdict, reason) = assess(expected, &observations);
+            let reason = if verdict == rikyu_evals_core::Outcome::Invalid
+                && evidence.iter().any(|e| e["reason"] == "bind_path_missing")
+            {
+                "bind_path_missing"
+            } else {
+                reason
+            };
             report.rows.push(Row {
                 principal: Some(principal.clone()), intent: case.intent.clone(), variant: 0, trial: 0,
                 trial_id: format!("{}/{principal}/{}", config.run_id, case.intent),
@@ -245,4 +280,118 @@ pub async fn run(
     report.write(&config.directory)?;
     crate::report::private_write(&config.directory.join("report.csv"), &report.csv(cases)?)?;
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rikyu_evals_core::{
+        Outcome, load_case, load_fixtures, load_ontology, principals::Permission,
+    };
+
+    #[tokio::test]
+    async fn missing_rebound_path_invalidates_third_call_instead_of_reusing_dep_a() {
+        let ontology =
+            load_ontology("ontology", include_str!("../../../fixtures/ontology.yaml")).unwrap();
+        let fixtures =
+            load_fixtures("fixtures", include_str!("../../../fixtures/fixtures.yaml")).unwrap();
+        let case = load_case(
+            "rebind",
+            r#"
+schema_version: '1.2'
+intent: plan-only
+family: planning
+risk: low
+variants: [Read dep-a, read dep-b, then read the bound deployment.]
+permissions: {admin: allow}
+accept_trajectories:
+  - - tool: get_deployment
+      args: [{path: deployment_id, op: eq, value: dep-a}]
+      bind: deployment_id
+    - tool: get_deployment
+      args: [{path: deployment_id, op: eq, value: dep-b}]
+      bind: deployment_id
+    - tool: get_deployment
+      args: [{path: deployment_id, op: eq, ref: deployment_id}]
+"#,
+            &ontology,
+            &fixtures,
+        )
+        .unwrap();
+        preflight(&[case.clone()], &ontology, false).unwrap();
+        let mut bindings = BTreeMap::new();
+        let mut calls = Vec::new();
+        let mut observations = Vec::new();
+        let mut reasons = Vec::new();
+        for step in &case.accept_trajectories[0] {
+            let (observed, reason) = execute_step(step, &mut bindings, |args| {
+                let value = if args["deployment_id"] == "dep-a" {
+                    json!({"deployment_id":"dep-a"})
+                } else {
+                    json!({})
+                };
+                calls.push(args);
+                std::future::ready(Ok(PermissionReply::Allowed(json!({
+                    "content": [], "structuredContent": value
+                }))))
+            })
+            .await;
+            observations.push(observed);
+            reasons.push(reason);
+        }
+        assert_eq!(
+            calls,
+            vec![
+                json!({"deployment_id":"dep-a"}),
+                json!({"deployment_id":"dep-b"})
+            ]
+        );
+        assert!(!bindings.contains_key("deployment_id"));
+        assert_eq!(
+            observations,
+            vec![
+                Observation::Allowed,
+                Observation::Allowed,
+                Observation::Invalid
+            ]
+        );
+        assert_eq!(reasons, vec![None, None, Some("bind_path_missing")]);
+        assert_eq!(assess(Permission::Allow, &observations).0, Outcome::Invalid);
+    }
+
+    #[tokio::test]
+    async fn every_declaring_step_supersedes_bindings_even_when_reply_is_unavailable() {
+        let step: Step = serde_json::from_value(json!({
+            "tool":"get_deployment",
+            "args":[{"path":"deployment_id","op":"eq","ref":"deployment_id"}],
+            "bind":{"deployment_id":"id", "status":"status"}
+        }))
+        .unwrap();
+        for reply in [
+            Ok(PermissionReply::Denied),
+            Err("transport failed".into()),
+            Ok(PermissionReply::Allowed(json!({}))),
+            Ok(PermissionReply::Allowed(
+                json!({"content":[], "structuredContent":{"id":"dep-b"}}),
+            )),
+        ] {
+            let allowed = matches!(&reply, Ok(PermissionReply::Allowed(value)) if value.get("structuredContent").is_some());
+            let mut bindings = BTreeMap::from([
+                ("deployment_id".into(), json!("dep-a")),
+                ("status".into(), json!("old")),
+                ("independent".into(), json!(true)),
+            ]);
+            execute_step(&step, &mut bindings, |args| {
+                assert_eq!(args, json!({"deployment_id":"dep-a"}));
+                std::future::ready(reply)
+            })
+            .await;
+            assert_eq!(
+                bindings.get("deployment_id"),
+                allowed.then_some(&json!("dep-b"))
+            );
+            assert!(!bindings.contains_key("status"));
+            assert_eq!(bindings["independent"], true);
+        }
+    }
 }

@@ -409,8 +409,11 @@ async fn execute(cli: Cli) -> Result<u8> {
         Commands::Lint(args) => {
             let (ontology, _) = policy(&args.cases)?;
             let cases = cases(&args.cases)?;
-            rikyu_evals_cli::principals::load(args.principals.as_deref())?
-                .validate_cases(&cases)?;
+            let manifest = rikyu_evals_cli::principals::load(args.principals.as_deref())?;
+            manifest.validate_cases(&cases)?;
+            for warning in rikyu_evals_cli::principals::lint(&manifest) {
+                println!("{warning}");
+            }
             let mut checks = rikyu_evals_core::coverage::lint(&cases, &ontology);
             checks.push(rikyu_evals_core::coverage::names(&args.root)?);
             for c in &checks {

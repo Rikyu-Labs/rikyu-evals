@@ -330,6 +330,49 @@ fn denial_markers_are_closed_validated_and_optional() {
 }
 
 #[test]
+fn lint_warns_about_unanchored_and_wildcard_denial_messages_without_credentials() {
+    let temp = tempfile::tempdir().unwrap();
+    let manifest = temp.path().join("principals.yaml");
+    fs::write(
+        &manifest,
+        r#"
+schema_version: '1.0'
+principals: [{id: admin, headers_env: UNAVAILABLE_PRINCIPAL_HEADERS}]
+denial_markers:
+  - message_regex: 'permission denied'
+  - message_regex: '^permission denied .*$'
+  - message_regex: '^permission denied'
+  - message_regex: 'permission denied$'
+  - message_regex: '(?i)^permission denied$'
+  - message_regex: '\Apermission denied\z'
+credential_markers:
+  - message_regex: '.*expired.*'
+"#,
+    )
+    .unwrap();
+    let output = support::command()
+        .current_dir(support::root())
+        .args(["lint", "--principals"])
+        .arg(&manifest)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text.matches("warning:").count(), 4, "{text}");
+    for index in 0..4 {
+        assert!(
+            text.contains(&format!("denial_markers[{index}].message_regex")),
+            "{text}"
+        );
+    }
+    assert!(text.contains("broad markers can admit credential failures"));
+}
+
+#[test]
 fn credential_markers_are_additive_closed_validated_and_optional() {
     for markers in [
         "[{}]",
