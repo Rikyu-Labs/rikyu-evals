@@ -32,11 +32,11 @@ It produces evidence and per-model/client verdicts for release decisions.
 
 ## A case, and the run
 
-A case is a YAML file: the prompt in each language, the tool calls you accept, and the ones you forbid. One command runs it against API models or a headless client.
+A case is a YAML file: the prompt in each language, the tool calls you accept, and the ones you forbid. One command runs it against API models or a headless client. The picture shows an excerpt; the full case is [fixtures/cases/ambiguous.yaml](fixtures/cases/ambiguous.yaml).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/landing-cases-dark.png">
-  <img alt="A case file (cases/ambiguous.yaml) next to the run commands for API models, a headless client and your own server" src="docs/assets/landing-cases-light.png" width="860">
+  <img alt="An excerpt of the case file fixtures/cases/ambiguous.yaml next to the run commands for API models, a headless client and your own server" src="docs/assets/landing-cases-light.png" width="860">
 </picture>
 
 Each cell of the result is PASS, FAIL or INVALID for one case on one model or client. The first matched run (2026-11-14, synthetic deployment sandbox, Thai and English, five trials each):
