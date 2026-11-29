@@ -260,11 +260,76 @@ fn initialize_discover_and_all_four_tools_match_offline_cli_semantics_without_wr
         .map(|s| s.trim_matches('"'))
         .collect();
     let cell = &read["cells"][0];
-    assert_eq!(cell["case"], fields[0]);
-    assert_eq!(cell["model"], fields[3]);
+    assert_eq!(fields[0], "no-tool");
+    assert_eq!(fields[3], "script");
+    assert_eq!(cell["case"], "case-1");
+    assert_eq!(cell["model"], "model-1");
     assert_eq!(cell["verdict"], fields[5]);
     assert_eq!(cell["reasons"], json!([]));
     assert_eq!(fields[6], ""); // successful CLI cell has no failure prose
+    assert_eq!(tree(root.path()), before);
+}
+
+#[test]
+fn report_identifiers_are_opaque_and_failed_pass_codes_have_unknown_reasons() {
+    let root = fixture();
+    let mut report: Value =
+        serde_json::from_str(include_str!("support/state-mode/reset-report.json")).unwrap();
+    let base = report["rows"][0].clone();
+    let mut rows = Vec::new();
+    for verdict in ["PASS", "FAIL", "INVALID", "SKIP", "unexpected"] {
+        let mut row = base.clone();
+        row["intent"] = json!(DECOY);
+        row["verdict"] = json!(verdict);
+        row["assessment"] = json!({"reason_code":"pass","reasons":[DECOY]});
+        rows.push(row);
+    }
+    let mut model_decoy = base.clone();
+    model_decoy["model"] = json!(DECOY);
+    rows.push(model_decoy.clone());
+    rows.push(model_decoy);
+    report["rows"] = json!(rows);
+    fs::write(root.path().join("opaque.json"), report.to_string()).unwrap();
+    let before = tree(root.path());
+    let mut client = Client::new(root.path());
+    let result = client.call("read_report", json!({"path":"opaque.json"}));
+    assert_ne!(result["isError"], true, "{result}");
+    assert!(!result.to_string().contains(DECOY), "{result}");
+    let cells = result["structuredContent"]["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 7);
+    assert_eq!(cells[0]["reasons"], json!([]));
+    for cell in &cells[1..5] {
+        assert_eq!(cell["reasons"], json!(["unknown"]));
+        assert_eq!(cell["case"], "case-1");
+        assert_eq!(cell["model"], "model-1");
+    }
+    assert_eq!(cells[5]["case"], "case-2");
+    assert_eq!(cells[5]["model"], "model-2");
+    assert_eq!(cells[5], cells[6]);
+    assert_eq!(tree(root.path()), before);
+}
+
+#[test]
+fn unicode_credential_aliases_are_rejected_without_writes() {
+    let root = fixture();
+    // APFS may resolve the long-s alias to the ASCII file; on case-sensitive
+    // filesystems create the Unicode spelling too. Both must fail the policy.
+    fs::write(root.path().join("secrets.json"), DECOY).unwrap();
+    if !root.path().join("ſecrets.json").exists() {
+        fs::write(root.path().join("ſecrets.json"), DECOY).unwrap();
+    }
+    fs::write(root.path().join("paßword.json"), DECOY).unwrap();
+    let before = tree(root.path());
+    let mut client = Client::new(root.path());
+    for name in ["secrets.json", "ſecrets.json", "paßword.json"] {
+        let result = client.call("read_report", json!({"path":name}));
+        assert_eq!(result["isError"], true);
+        assert_eq!(
+            result["structuredContent"]["error"],
+            "credential or hidden path rejected"
+        );
+        assert!(!result.to_string().contains(DECOY));
+    }
     assert_eq!(tree(root.path()), before);
 }
 

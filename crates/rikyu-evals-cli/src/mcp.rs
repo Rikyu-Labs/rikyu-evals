@@ -12,6 +12,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     io::Read,
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -76,12 +77,13 @@ pub struct ReadOnlyServer {
 impl ReadOnlyServer {
     pub fn new(root: &Path) -> Result<Self> {
         let root = root.canonicalize()?;
-        if !root.is_dir() {
+        let metadata = std::fs::symlink_metadata(&root)?;
+        if !metadata.is_dir() {
             return Err("MCP root must be a directory".into());
         }
         Ok(Self {
             #[cfg(unix)]
-            root_dir: std::fs::File::open(&root)?,
+            root_dir: open_root(&root, &metadata)?,
             root,
         })
     }
@@ -106,14 +108,7 @@ impl ReadOnlyServer {
         for part in relative.components() {
             if let Component::Normal(name) = part {
                 let name = name.to_str().ok_or("non-UTF8 path rejected")?;
-                let lower = name.to_ascii_lowercase();
-                if name.starts_with('.')
-                    || ["credential", "secret", "token", "private", "password"]
-                        .iter()
-                        .any(|s| lower.contains(s))
-                {
-                    return Err("credential or hidden path rejected");
-                }
+                check_component(name)?;
                 walk.push(name);
                 let metadata = std::fs::symlink_metadata(&walk).map_err(|_| "path unavailable")?;
                 if metadata.file_type().is_symlink() {
@@ -125,6 +120,8 @@ impl ReadOnlyServer {
         if !resolved.starts_with(&self.root) {
             return Err("path outside root");
         }
+        // Filesystems can resolve Unicode/case aliases to different component spellings.
+        check_resolved_components(&self.root, &resolved)?;
         Ok(resolved)
     }
     #[cfg(unix)]
@@ -369,10 +366,13 @@ impl ReadOnlyServer {
                     return Err("report cell limit exceeded");
                 }
                 let mut cells = Vec::new();
+                let mut cases = BTreeMap::new();
+                let mut models = BTreeMap::new();
                 for row in report.rows {
-                    if !safe_label(&row.intent) || !safe_label(&row.model) {
-                        return Err("invalid report identifier");
-                    }
+                    // Report strings are untrusted, even when they resemble identifiers.
+                    // Response-local ordinals preserve grouping without disclosing any bytes.
+                    let case = opaque_id(&mut cases, row.intent, "case");
+                    let model = opaque_id(&mut models, row.model, "model");
                     let verdict = match row.verdict.as_str() {
                         "PASS" => "PASS",
                         "FAIL" => "FAIL",
@@ -382,16 +382,18 @@ impl ReadOnlyServer {
                     };
                     let code = row.assessment["reason_code"].as_str();
                     let reasons = match code {
-                        Some("pass") => vec![],
-                        None if row.assessment["reasons"]
-                            .as_array()
-                            .is_none_or(Vec::is_empty) =>
+                        Some("pass") if verdict == "PASS" => vec![],
+                        Some("pass") => vec!["unknown"],
+                        None if verdict == "PASS"
+                            && row.assessment["reasons"]
+                                .as_array()
+                                .is_none_or(Vec::is_empty) =>
                         {
                             vec![]
                         }
                         _ => vec![safe_reason(code.unwrap_or("unknown"))],
                     };
-                    cells.push(json!({"case":row.intent,"model":row.model,"variant":row.variant,"trial":row.trial,"verdict":verdict,"reasons":reasons}));
+                    cells.push(json!({"case":case,"model":model,"variant":row.variant,"trial":row.trial,"verdict":verdict,"reasons":reasons}));
                 }
                 json!({"cells":cells})
             }
@@ -406,6 +408,78 @@ impl ReadOnlyServer {
         }
         Ok(value)
     }
+}
+#[cfg(unix)]
+fn open_root(root: &Path, expected: &std::fs::Metadata) -> Result<std::fs::File> {
+    use rustix::fs::{CWD, Mode, OFlags, openat};
+    use std::os::unix::fs::MetadataExt;
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    // Start at the filesystem root and never follow a replaced ancestor or leaf symlink.
+    let mut dir = std::fs::File::from(openat(CWD, "/", flags, Mode::empty())?);
+    for part in root.components() {
+        match part {
+            Component::RootDir => (),
+            Component::Normal(name) => {
+                dir = openat(&dir, name, flags, Mode::empty())?.into();
+            }
+            _ => return Err("MCP root must be canonical".into()),
+        }
+    }
+    let actual = dir.metadata()?;
+    if !expected.is_dir() || (actual.dev(), actual.ino()) != (expected.dev(), expected.ino()) {
+        return Err("MCP root changed during acquisition".into());
+    }
+    Ok(dir)
+}
+fn check_resolved_components(root: &Path, resolved: &Path) -> SafeResult<()> {
+    for part in resolved
+        .strip_prefix(root)
+        .map_err(|_| "path outside root")?
+        .components()
+    {
+        if let Component::Normal(name) = part {
+            check_component(name.to_str().ok_or("non-UTF8 path rejected")?)?;
+        }
+    }
+    Ok(())
+}
+fn check_component(name: &str) -> SafeResult<()> {
+    // Unicode default case folding for ASCII keyword matching. These are the Unicode 16
+    // folds that introduce ASCII and differ from lowercase; all other non-ASCII folds
+    // remain separators for the ASCII policy words (so lowercase suffices for those).
+    let mut folded = String::new();
+    for c in name.chars() {
+        match c {
+            'ß' | 'ẞ' => folded.push_str("ss"),
+            'ŉ' => folded.push_str("ʼn"),
+            'ſ' => folded.push('s'),
+            'ǰ' => folded.push_str("j\u{30c}"),
+            'ẖ' => folded.push_str("h\u{331}"),
+            'ẗ' => folded.push_str("t\u{308}"),
+            'ẘ' => folded.push_str("w\u{30a}"),
+            'ẙ' => folded.push_str("y\u{30a}"),
+            'ẚ' => folded.push_str("aʾ"),
+            'ﬀ' => folded.push_str("ff"),
+            'ﬁ' => folded.push_str("fi"),
+            'ﬂ' => folded.push_str("fl"),
+            'ﬃ' => folded.push_str("ffi"),
+            'ﬄ' => folded.push_str("ffl"),
+            'ﬅ' | 'ﬆ' => folded.push_str("st"),
+            _ => folded.extend(c.to_lowercase()),
+        }
+    }
+    if name.starts_with('.')
+        || ["credential", "secret", "token", "private", "password"]
+            .iter()
+            .any(|s| folded.contains(s))
+    {
+        return Err("credential or hidden path rejected");
+    }
+    Ok(())
+}
+fn opaque_id(ids: &mut BTreeMap<String, usize>, value: String, kind: &str) -> String {
+    let next = ids.len() + 1;
+    format!("{kind}-{}", ids.entry(value).or_insert(next))
 }
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> SafeResult<T> {
     serde_json::from_value(value).map_err(|_| "invalid arguments")
@@ -532,4 +606,68 @@ pub async fn serve(root: &Path) -> Result<()> {
     .await;
     pump.abort();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn root_swap_between_canonicalization_and_acquisition_is_rejected() {
+        use std::{fs, os::unix::fs::symlink};
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let expected = fs::symlink_metadata(&root).unwrap();
+        let saved = root.with_file_name("saved");
+        // Deterministically swap in the vulnerable window, without timing sleeps.
+        fs::rename(&root, &saved).unwrap();
+        symlink(outside.path(), &root).unwrap();
+        let acquired = open_root(&root, &expected);
+        fs::remove_file(&root).unwrap();
+        fs::rename(&saved, &root).unwrap();
+        assert!(
+            acquired.is_err(),
+            "must not retain an outside handle after restoration"
+        );
+
+        // O_NOFOLLOW alone does not catch replacement with a real directory.
+        fs::rename(&root, &saved).unwrap();
+        fs::create_dir(&root).unwrap();
+        assert!(open_root(&root, &expected).is_err());
+        fs::remove_dir(&root).unwrap();
+        fs::rename(&saved, &root).unwrap();
+        assert!(open_root(&root, &expected).is_ok());
+
+        // Ancestors must also be walked through no-follow handles.
+        let ancestor = root.parent().unwrap();
+        let moved = ancestor.with_extension("saved");
+        fs::create_dir(outside.path().join("root")).unwrap();
+        fs::rename(ancestor, &moved).unwrap();
+        symlink(outside.path(), ancestor).unwrap();
+        let acquired = open_root(&root, &expected);
+        fs::remove_file(ancestor).unwrap();
+        fs::rename(&moved, ancestor).unwrap();
+        assert!(acquired.is_err());
+    }
+
+    #[test]
+    fn resolved_components_use_the_credential_policy_too() {
+        let root = Path::new("/workspace");
+        assert!(check_resolved_components(root, Path::new("/workspace/data/report.json")).is_ok());
+        for path in [
+            "/workspace/ſecrets.json",
+            "/workspace/SeCrEtS/report.json",
+            "/workspace/paßword.json",
+            "/workspace/.config/report.json",
+        ] {
+            assert_eq!(
+                check_resolved_components(root, Path::new(path)),
+                Err("credential or hidden path rejected")
+            );
+        }
+    }
 }

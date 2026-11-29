@@ -48,7 +48,7 @@ Paths are relative to the root, or absolute paths inside it.
 | `validate_case` | `yaml` draft text; optional `ontology`, `fixtures` YAML paths | `valid`, variant count on success, diagnostics with a fixed `invalid_case` code on failure. Uses the same loader as CLI case loading; never saves the draft. |
 | `lint_cases` | `path` to a flat directory of YAML cases; optional `ontology`, `fixtures` | `checks` with label, examined count and violation count. Reuses CLI language/family checks and name checks; checks names only in the selected case files, equivalent to `lint --cases DIR --root DIR` for a directory containing only those YAML files. No diagnostic prose is echoed. |
 | `plan_run` | Optional `cases`, `ontology`, `fixtures`; `model` and `advisory_model` arrays of `provider:id`; `trials` (default 5), `max_turns` (default 8) | The CLI `plan` object, `trial_count`, and a matrix with case, variant, model, gated/advisory role and trials per cell. Bundled cases/policy are the defaults, as for `plan`. No provider or target is constructed. |
-| `read_report` | `path` to a report JSON | Bounded `cells`, one per recorded trial, containing case, model, variant, trial, verdict and fixed scorer reason codes. Unknown codes become `unknown`; successful or legacy records without failure reasons return an empty reasons array. Report schema versions 1.0 and 1.1 are supported. |
+| `read_report` | `path` to a report JSON | Bounded `cells`, one per recorded trial, containing opaque case/model IDs, variant, trial, verdict and fixed scorer reason codes. Unknown codes become `unknown`; `pass` on a non-PASS verdict also becomes `unknown`. Successful or legacy PASS records without failure reasons return an empty reasons array. Report schema versions 1.0 and 1.1 are supported. |
 
 Example tool arguments:
 
@@ -56,28 +56,30 @@ Example tool arguments:
 {"cases":"cases","model":["openai:example-model"],"trials":1,"max_turns":2}
 ```
 
-Report cells are trial records rather than aggregated pass-rate cells. Case/model
-labels must be nonempty ASCII identifiers of at most 96 bytes using letters,
-digits, `-_.:/`; values outside that vocabulary are rejected. These labels are
-untrusted data, never execution instructions. Report reason prose, raw answers,
-requests, headers, errors, client metadata, trace paths and trace contents are
+Report cells are trial records rather than aggregated pass-rate cells. Report
+case/model strings are never echoed, regardless of their spelling. They become
+response-local IDs (`case-1`, `model-1`, etc.) in first-occurrence order; equal
+strings share an ID within a response. IDs cannot be compared across reports.
+Plan input/output labels use a bounded ASCII identifier grammar. Report reason
+prose, raw answers, requests, headers, errors, client metadata, trace paths and trace contents are
 omitted. Report reading never invokes report export. Validation errors use a
 fixed code because parser/loader error strings may contain source text.
 
 ## Confinement and limits
 
-The root is canonicalized at startup. Every supplied path is checked against it;
-`..`, paths outside the root, hidden components and credential-like components
-(containing `credential`, `secret`, `token`, `private` or `password`, ignoring
-case) are rejected. All symlinks are rejected, including aliases within the
-root. Only `.yaml` policy/case files and `.json` reports are opened. Unix reads
+The root is canonicalized at startup, acquired by walking no-follow directory
+handles, and checked against the canonical directory's device/inode identity.
+Every supplied path is checked against it. `..`, paths outside the root, hidden
+components and credential-like components (containing `credential`, `secret`,
+`token`, `private` or `password` after Unicode case folding for these ASCII
+keywords) are rejected in both requested and canonical/resolved components.
+All symlinks are rejected, including aliases within the root. Only `.yaml`
+policy/case files and `.json` reports are opened. Unix reads
 use root-relative directory handles and no-follow opens for every component,
 so a concurrent symlink replacement cannot redirect a file read outside the
 root. Non-Unix file reads fail closed pending equivalent handle confinement.
 Special files are rejected and opened nonblocking. Hard-linked files are
-rejected. Keep this dedicated root free of credentials and concurrent edits; file
-names or schema validation cannot identify a secret deliberately placed in an
-otherwise valid identifier field.
+rejected. Keep this dedicated root free of credentials and concurrent edits.
 
 | Limit | Value |
 | --- | --- |
