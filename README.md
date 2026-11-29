@@ -131,7 +131,7 @@ processes. HTTP(S) runs refuse these ambient CA overrides by design. Build
 first, then run `./target/debug/rikyu-evals` directly (or use
 `$CARGO_TARGET_DIR/debug/rikyu-evals` with a custom target directory).
 
-Expect 70 initial requests / 560 maximum requests in the plan, six covered tools, and 121 parity fixtures with no mismatches. These checks do not execute the plan.
+Expect 70 initial requests / 560 maximum requests in the plan, six covered tools, and 124 parity fixtures with no mismatches. These checks do not execute the plan.
 
 ## Concepts
 
@@ -219,6 +219,35 @@ For an HTTP(S) MCP target, replace `--sandbox` with `--server-url`. Use the same
 rikyu-evals run --allow-unqualified --client --client-version "${CLIENT_VERSION:?}" --server-url "${SERVER_URL:?}" --server-header-env UPSTREAM_HEADERS --cases "${CASES_DIR:?}" --ontology "${ONTOLOGY_FILE:?}" --fixtures "${FIXTURES_FILE:?}" --trials 1 --max-client-runs 2
 ```
 
+## Final-answer rules
+
+Case schema 1.1 adds optional regex groups for the final assistant answer:
+
+```yaml
+schema_version: "1.1"
+# Add to an otherwise complete case with English and Thai variants.
+answer:
+  must_mention:
+    - id: purpose
+      any_of:
+        en: ['(?i)deployment']
+        th: ['การปรับใช้']
+  forbid:
+    - id: internal-name
+      any_of:
+        any: ['internal_lookup']
+```
+
+Every required group must match a pattern in the variant's language. Variants
+containing Thai characters use `th`; other variants use `en`. Lint requires each
+required group to cover all variant languages. Forbids scan all configured
+languages, including `any`. A hit is FAIL with `answer_forbidden:<id>`, even if
+other evidence is missing; a missing required group is FAIL with
+`answer_incomplete:<id>`. Missing final text is INVALID. Redacted traces retain
+pattern digests and group ids for offline scoring; missing or changed evidence
+is INVALID (`answer_evidence_stale`). Cases without `answer` retain their
+existing behavior. See [loader/scorer contracts](docs/core-loader-scorer.md).
+
 ## Reports and exit codes
 
 Runs save `report.json`, `report.md`, and traces under `evals/reports/<run-id>` unless `--output` overrides it. `--run-id` must be fresh. Reports show cell fractions, FAIL/INVALID/SKIP counts, forbid counts with runs examined, usage, and latency; unknown tokens stay unknown. Re-render an existing report with `rikyu-evals report --input REPORT_JSON --output REPORT_DIR`, replacing the paths with your saved report and destination; this makes no API calls. For an entirely bundled offline scoring example:
@@ -230,11 +259,23 @@ Runs save `report.json`, `report.md`, and traces under `evals/reports/<run-id>` 
 | Condition | Evaluation exit |
 | --- | --- |
 | Nonempty complete run; all gated thresholds pass; no forbids | 0 |
-| Any forbid, including advisory | 1 |
+| Any tool/event forbid or answer forbidden match, including advisory | 1 |
 | Gated cell below threshold | 1 |
 | Advisory FAIL/INVALID without forbid, with otherwise passing gates | 0 |
 | Partial run, unreachable server, illegal skip, or empty inventory | 1 |
 | Release missing/stale evidence or any gated INVALID | 1 |
+
+Export saved cells with `rikyu-evals report --input REPORT_JSON --format csv
+--output REPORT_DIR`. It prints CSV and writes `report.csv`; it makes no API or
+client calls. For custom cases, supply the original `--cases CASE_DIR` (and
+`--ontology` / `--fixtures` if customized) so variant languages can be resolved.
+Columns are case, variant (zero-based), language, model/client, arm, verdict,
+semicolon-joined reasons, state mode, and run id. Trials aggregate per cell;
+headless identities include client version and isolation. A forbidden match
+makes the cell FAIL; otherwise any INVALID makes it INVALID, then the existing
+risk pass threshold determines PASS/FAIL. CSV uses CRLF records, quotes fields,
+and prefixes formula-like fields with an apostrophe. It excludes headers, keys,
+raw answers and tool payloads and applies registered credential scrubbing.
 
 Outside release mode, INVALID affects the pass fraction rather than universally overriding it. Argument parsing errors are nonzero (Clap uses 2); runtime errors use 1. Do not treat a printed report as success without checking the process exit.
 

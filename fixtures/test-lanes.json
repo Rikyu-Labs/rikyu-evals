@@ -28,7 +28,8 @@
     "crates/rikyu-evals-cli/tests/release_qualification.rs": "contract",
     "crates/rikyu-evals-cli/tests/https.rs": "contract",
     "crates/rikyu-evals-cli/tests/headless_http.rs": "contract",
-    "crates/rikyu-evals-cli/tests/pilot_report.rs": "contract"
+    "crates/rikyu-evals-cli/tests/pilot_report.rs": "contract",
+    "crates/rikyu-evals-cli/tests/exports.rs": "unit"
   },
   "default": [
     "static",

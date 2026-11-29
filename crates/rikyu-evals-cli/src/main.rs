@@ -207,8 +207,15 @@ struct Score {
     #[command(flatten)]
     cases: Cases,
 }
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ReportFormat {
+    Markdown,
+    Csv,
+}
 #[derive(Args)]
 struct ReportArgs {
+    #[arg(long, value_enum, default_value_t = ReportFormat::Markdown)]
+    format: ReportFormat,
     #[arg(long, required_unless_present = "s0", conflicts_with = "s0")]
     input: Option<PathBuf>,
     #[arg(long)]
@@ -775,6 +782,12 @@ async fn execute(cli: Cli) -> Result<u8> {
         }
         Commands::Report(args) => {
             if let Some(input) = args.s0 {
+                if matches!(args.format, ReportFormat::Csv) {
+                    return Err(
+                        "--format csv requires --input report.json; S0 is a comparison report"
+                            .into(),
+                    );
+                }
                 let mut data: s0::Input = serde_json::from_str(&std::fs::read_to_string(&input)?)?;
                 for e in data.api.iter_mut().chain(&mut data.client) {
                     if e.trace.is_relative() {
@@ -798,10 +811,25 @@ async fn execute(cli: Cli) -> Result<u8> {
             } else {
                 let report: Report =
                     serde_json::from_str(&std::fs::read_to_string(args.input.unwrap())?)?;
-                if let Some(directory) = args.output {
-                    report.write(&directory)?;
+                match args.format {
+                    ReportFormat::Markdown => {
+                        if let Some(directory) = args.output {
+                            report.write(&directory)?;
+                        }
+                        println!("{}", report.markdown());
+                    }
+                    ReportFormat::Csv => {
+                        let csv = report.csv(&cases(&args.cases)?)?;
+                        if let Some(directory) = args.output {
+                            std::fs::create_dir_all(&directory)?;
+                            rikyu_evals_cli::report::private_write(
+                                &directory.join("report.csv"),
+                                &csv,
+                            )?;
+                        }
+                        print!("{csv}");
+                    }
                 }
-                println!("{}", report.markdown());
                 Ok(report.exit_code())
             }
         }

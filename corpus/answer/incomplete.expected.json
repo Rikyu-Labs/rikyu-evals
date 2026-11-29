@@ -1,0 +1,9 @@
+{
+  "_comment": "WHY: expected result authored from the rule, without consulting scorer output.",
+  "verdict": "FAIL",
+  "reason_code": "answer_incomplete",
+  "forbid_hits": 0,
+  "trial": "answer-trial",
+  "variant": 0,
+  "rule": "Case 1.1 answer rules: forbidden matches precede completeness; required groups must match; hashed answers require current digest evidence."
+}

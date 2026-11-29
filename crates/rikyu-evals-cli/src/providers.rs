@@ -543,6 +543,7 @@ mod tests {
                     trial_id: "t1".into(),
                     text: decoded.to_string(),
                     clarification_evidence: None,
+                    answer_evidence: None,
                 })
                 .unwrap();
             for name in ["report.json", "log.txt", "stderr.txt"] {

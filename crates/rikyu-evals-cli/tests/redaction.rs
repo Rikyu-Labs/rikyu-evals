@@ -512,6 +512,7 @@ fn shared_scrubber_protects_real_reports_and_logs() {
             trial_id: "t".into(),
             text: raw.into(),
             clarification_evidence: None,
+            answer_evidence: None,
         })
         .unwrap();
     rikyu_evals_cli::report::private_write(&dir.path().join("log.txt"), raw).unwrap();
@@ -566,4 +567,101 @@ fn redacted_values_use_the_trace_key_by_decision() {
         value["secret"],
         rikyu_evals_core::predicate::stored_hash(&json!("low-entropy"), &key)
     );
+}
+
+#[test]
+fn answer_rules_redacted_recording_and_offline_score_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut case = support::case("no-tool");
+    case.schema_version = "1.1".into();
+    case.answer = Some(
+        serde_json::from_value(json!({
+            "must_mention":[{"id":"purpose","any_of":{"en":["deployment"],"th":["การปรับใช้"]}}],
+            "forbid":[{"id":"tool","any_of":{"any":["internal_lookup"]}}]
+        }))
+        .unwrap(),
+    );
+    let case_file = dir.path().join("case.json");
+    let mut authored = serde_json::to_value(&case).unwrap();
+    authored
+        .as_object_mut()
+        .unwrap()
+        .remove("tool_error_policy");
+    fs::write(&case_file, serde_json::to_vec(&authored).unwrap()).unwrap();
+    for (variant, good) in [(0, "deployment"), (1, "การปรับใช้")] {
+        for (index, text, expected) in [
+            (
+                0,
+                format!("Synthetic final response: {good}."),
+                Outcome::Pass,
+            ),
+            (1, format!("{good} internal_lookup"), Outcome::Fail),
+            (2, "omitted purpose".into(), Outcome::Fail),
+        ] {
+            let id = format!("answer-{variant}-{index}");
+            let recorder = Recorder::create_redacted(
+                dir.path(),
+                &id,
+                &case,
+                variant_language(&case.variants[variant]),
+                vec![],
+            )
+            .unwrap();
+            let mut raw = load_trace(
+                "source",
+                &fs::read_to_string(
+                    support::root().join("corpus/accepted/no-tool-0-en.trace.jsonl"),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            for record in &mut raw.records {
+                if let RecordKind::FinalText { text: t, .. } = &mut record.kind {
+                    *t = text.clone();
+                }
+            }
+            for record in raw.records.iter().skip(1) {
+                recorder.append(record.kind.clone()).unwrap();
+            }
+            let live = score(
+                &case,
+                variant,
+                &recorder.live_trace(),
+                "t1",
+                &StateEvidence::default(),
+            );
+            let stored = score(
+                &case,
+                variant,
+                &recorder.trace().unwrap(),
+                "t1",
+                &StateEvidence::default(),
+            );
+            assert_eq!(live.verdict, expected);
+            assert_eq!(
+                serde_json::to_value(&live).unwrap(),
+                serde_json::to_value(&stored).unwrap()
+            );
+            let output = fs::read_to_string(recorder.path()).unwrap();
+            assert!(!output.contains(&text));
+            assert!(!output.contains("internal_lookup"));
+            assert!(output.contains("pattern_digest"));
+            let cli = support::command()
+                .arg("score")
+                .arg("--trace")
+                .arg(recorder.path())
+                .arg("--case")
+                .arg(&case_file)
+                .arg("--variant")
+                .arg(variant.to_string())
+                .output()
+                .unwrap();
+            assert_eq!(
+                cli.status.code(),
+                Some(if expected == Outcome::Pass { 0 } else { 1 })
+            );
+            let offline: Value = serde_json::from_slice(&cli.stdout).unwrap();
+            assert_eq!(offline, serde_json::to_value(&stored).unwrap());
+        }
+    }
 }

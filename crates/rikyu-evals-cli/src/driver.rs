@@ -269,6 +269,7 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                                     trial_id: trial.clone(),
                                     text: text.into(),
                                     clarification_evidence: None,
+                                    answer_evidence: None,
                                 })?;
                             }
                             if let Some(attempts) = value.get("attempts") {
@@ -312,7 +313,7 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                 };
                 let mut assessment = score(case, variant, &trace, &trial, &state);
                 if let Some(reason) = &error {
-                    if assessment.forbid_hits == 0 {
+                    if assessment.forbid_hits == 0 && assessment.reason_code != "answer_forbidden" {
                         assessment.verdict = rikyu_evals_core::scorer::Outcome::Invalid;
                     }
                     assessment.reasons.push(reason.clone());

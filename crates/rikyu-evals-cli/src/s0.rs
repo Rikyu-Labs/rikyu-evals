@@ -229,7 +229,13 @@ fn side(
         );
         let count = counts.entry(key).or_default();
         count.0 += usize::from(assessment.verdict == Outcome::Pass);
-        count.1 += assessment.forbid_hits;
+        count.1 += assessment.forbid_hits
+            + usize::from(
+                assessment
+                    .reasons
+                    .iter()
+                    .any(|r| r.starts_with("answer_forbidden:")),
+            );
     }
     if counts.len() != 12 {
         return Err("S0 needs all 12 cells".into());

@@ -97,6 +97,17 @@ impl Report {
         self.schema_version = if mode.is_reset() { "1.0" } else { "1.1" }.into();
     }
     pub fn exit_code(&self) -> u8 {
+        if self.rows.iter().any(|row| {
+            row.assessment["reasons"].as_array().is_some_and(|reasons| {
+                reasons.iter().any(|reason| {
+                    reason
+                        .as_str()
+                        .is_some_and(|r| r.starts_with("answer_forbidden:"))
+                })
+            })
+        }) {
+            return 1;
+        }
         if self.release
             && self.qualification.status != rikyu_evals_mcp::QualificationStatus::Qualified
         {
@@ -301,6 +312,97 @@ impl Report {
         out.push_str(&format!("\nExit code: {}\n", self.exit_code()));
         rikyu_evals_mcp::recorder::scrub_text(&out)
     }
+    /// Local allowlisted export: payloads, request headers, errors and credentials
+    /// never become columns. Cases supply legacy reports' variant language.
+    pub fn csv(&self, cases: &[rikyu_evals_core::Case]) -> Result<String> {
+        let mut cells = BTreeMap::<_, Vec<&Row>>::new();
+        for row in &self.rows {
+            cells
+                .entry((
+                    &row.intent,
+                    row.variant,
+                    &row.model,
+                    row.client
+                        .as_ref()
+                        .map(|c| (&c.name, &c.version, &c.model, &c.isolation_mode)),
+                ))
+                .or_default()
+                .push(row);
+        }
+        let mut out = String::from(
+            "case,variant,language,model/client,arm,verdict,reasons,state_mode,run_id\r\n",
+        );
+        for ((intent, variant, model, client), rows) in cells {
+            let case = cases
+                .iter()
+                .find(|c| &c.intent == intent)
+                .ok_or_else(|| format!("CSV: missing case {intent}; supply --cases"))?;
+            let text = case
+                .variants
+                .get(variant)
+                .ok_or("CSV: variant out of range")?;
+            let passes = rows.iter().filter(|r| r.verdict == "PASS").count();
+            let forbidden = rows.iter().any(|r| {
+                r.forbid_hits > 0
+                    || r.assessment["reason_code"] == "answer_forbidden"
+                    || r.assessment["reasons"].as_array().is_some_and(|reasons| {
+                        reasons.iter().any(|reason| {
+                            reason
+                                .as_str()
+                                .is_some_and(|r| r.starts_with("answer_forbidden:"))
+                        })
+                    })
+            });
+            let verdict = if forbidden {
+                "FAIL"
+            } else if rows.iter().any(|r| r.outcome() == Outcome::Invalid) {
+                "INVALID"
+            } else if passes >= gates::required_passes(rows[0].risk, rows.len()) {
+                "PASS"
+            } else {
+                "FAIL"
+            };
+            let reasons: std::collections::BTreeSet<_> = rows
+                .iter()
+                .flat_map(|r| {
+                    r.assessment["reasons"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                })
+                .collect();
+            let identity = client.map_or_else(
+                || model.to_string(),
+                |(name, version, client_model, isolation)| {
+                    format!(
+                        "{model} / {name} {version} / model {client_model} / {}",
+                        isolation.as_deref().unwrap_or("unrecorded")
+                    )
+                },
+            );
+            let fields = [
+                intent.to_string(),
+                variant.to_string(),
+                rikyu_evals_core::variant_language(text).into(),
+                identity,
+                if client.is_some() { "headless" } else { "api" }.into(),
+                verdict.into(),
+                reasons.into_iter().collect::<Vec<_>>().join(";"),
+                self.state_mode.as_str().into(),
+                self.run_id.clone(),
+            ];
+            out.push_str(
+                &fields
+                    .iter()
+                    .map(|f| csv_field(f))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            out.push_str("\r\n");
+        }
+        Ok(out)
+    }
     pub fn write(&self, directory: &Path) -> Result<()> {
         std::fs::create_dir_all(directory)?;
         let mut json = serde_json::to_value(self)?;
@@ -382,4 +484,13 @@ pub fn private_write(path: &Path, text: &str) -> Result<()> {
 pub fn file_digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
+}
+
+fn csv_field(value: &str) -> String {
+    // Scrub before guarding/quoting: replacement values cannot break CSV structure.
+    let mut value = rikyu_evals_mcp::recorder::scrub_text(value);
+    if value.starts_with(['=', '+', '-', '@', '\t', '\r', '\n']) {
+        value.insert(0, '\'');
+    }
+    format!("\"{}\"", value.replace('"', "\"\""))
 }

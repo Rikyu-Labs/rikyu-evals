@@ -253,3 +253,72 @@ fn s0_refuses_schema_1_2_trace_with_state_mode_deleted() {
         "S0 recorded trace: line 1: missing field `state_mode`"
     );
 }
+
+#[test]
+fn s0_answer_rules_replay_forbidden_overrides_low_risk_four_of_five() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = fixture(temp.path());
+    let mut cases = cases();
+    let case = cases.iter_mut().find(|c| c.intent == "check-only").unwrap();
+    case.schema_version = "1.1".into();
+    case.answer = Some(
+        serde_json::from_value(serde_json::json!({
+            "must_mention":[{"id":"purpose","any_of":{"en":["inspection"],"th":["การตรวจสอบ"]}}],
+            "forbid":[{"id":"tool","any_of":{"any":["internal_lookup"]}}]
+        }))
+        .unwrap(),
+    );
+    for e in input
+        .api
+        .iter()
+        .chain(&input.client)
+        .filter(|e| e.intent == "check-only")
+    {
+        let text = fs::read_to_string(&e.trace)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut v: Value = serde_json::from_str(line).unwrap();
+                if v["type"] == "final_text" {
+                    v["text"] = if e.variant == 0 {
+                        "inspection"
+                    } else {
+                        "การตรวจสอบ"
+                    }
+                    .into();
+                }
+                v.to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&e.trace, text).unwrap();
+    }
+    let check = |input: Input| {
+        s0::aggregate(&cases, input)
+            .unwrap()
+            .cells
+            .into_iter()
+            .find(|c| c.cell_id == "check-only/0")
+            .unwrap()
+    };
+    assert_eq!(check(input.clone()).api_outcome, "PASS");
+    let e = input
+        .api
+        .iter()
+        .find(|e| e.intent == "check-only" && e.variant == 0 && e.trial == 0)
+        .unwrap();
+    let original = fs::read_to_string(&e.trace).unwrap();
+    fs::write(
+        &e.trace,
+        original.replace("inspection", "inspection internal_lookup"),
+    )
+    .unwrap();
+    let leaking = check(input.clone());
+    assert_eq!(leaking.api_passes, 4);
+    assert_eq!(leaking.api_outcome, "FAIL");
+    assert_eq!(leaking.client_outcome, "PASS");
+    fs::write(&e.trace, original.replace("inspection", "purpose omitted")).unwrap();
+    let incomplete = check(input);
+    assert_eq!(incomplete.api_passes, 4);
+    assert_eq!(incomplete.api_outcome, "PASS"); // ordinary low-risk completeness uses the existing threshold.
+}

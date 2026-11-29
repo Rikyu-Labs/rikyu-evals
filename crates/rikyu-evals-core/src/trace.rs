@@ -3,7 +3,7 @@ use crate::schema::{Snapshot, StateFailure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub const TRACE_SCHEMA_VERSION: &str = "1.2";
+pub const TRACE_SCHEMA_VERSION: &str = "1.3";
 
 /// The loader supplies reset for missing markers only in trace schemas before 1.2.
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -100,6 +100,8 @@ pub enum RecordKind {
         text: String,
         #[serde(default)]
         clarification_evidence: Option<ClarificationEvidence>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer_evidence: Option<AnswerEvidence>,
     },
     StateSnapshot {
         trial_id: String,
@@ -133,13 +135,13 @@ pub struct ClarificationEvidence {
     pub variant_lang: String,
     pub groups: Vec<GroupEvidence>,
 }
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct GroupEvidence {
     pub id: String,
     pub patterns: Vec<PatternEvidence>,
 }
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PatternEvidence {
     pub pattern_digest: String,
@@ -240,6 +242,13 @@ pub fn load_trace(file: &str, text: &str) -> Result<Trace, String> {
                 found_version = v.and_then(|v| v.as_str().map(str::to_owned));
             }
         }
+        if obj.contains_key("answer_evidence")
+            && found_version.as_deref().is_some_and(|v| v != "1.3")
+        {
+            return Err(format!(
+                "{file}: answer_evidence requires trace schema_version 1.3"
+            ));
+        }
         let seq = obj
             .remove("seq")
             .and_then(|v| v.as_u64())
@@ -298,7 +307,7 @@ pub fn load_trace(file: &str, text: &str) -> Result<Trace, String> {
     })
 }
 fn version(file: &str, found: Option<&str>) -> Result<(), String> {
-    crate::loader::version_up_to(file, found, 2)
+    crate::loader::version_up_to(file, found, 3)
 }
 impl Trace {
     pub fn state_mode(&self) -> StateMode {
@@ -324,4 +333,13 @@ impl RecordKind {
             _ => None,
         }
     }
+}
+
+/// Pattern digests and booleans only: no answer text or matched substrings.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerEvidence {
+    pub variant_lang: String,
+    pub must_mention: Vec<GroupEvidence>,
+    pub forbid: Vec<GroupEvidence>,
 }
