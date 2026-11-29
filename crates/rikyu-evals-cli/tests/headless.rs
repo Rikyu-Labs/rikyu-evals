@@ -20,6 +20,7 @@ fn config(temp: &Path, mode: &str) -> HeadlessConfig {
     fs::write(&binary,format!("#!/bin/sh\n# WHY: invoke a local fake client, never the real client.\nexec /usr/bin/python3 '{}' '{mode}' \"$@\"\n",script.display())).unwrap();
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
     HeadlessConfig {
+        principal: None,
         state_mode: Default::default(),
         client_isolation: Default::default(),
         binary,
@@ -872,5 +873,33 @@ async fn answer_rules_headless_controls_and_client_error_preserve_forbidden_fail
                 row.verdict
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn headless_principal_survives_child_recording_and_offline_replay() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = config(temp.path(), "good");
+    config.principal = Some("viewer".into());
+    let mut case = case("no-tool");
+    case.permissions = Some(serde_json::from_value(serde_json::json!({"viewer":"allow"})).unwrap());
+    let report = run_headless(&[case.clone()], &config).await.unwrap();
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    for row in &report.rows {
+        assert_eq!(row.principal.as_deref(), Some("viewer"));
+        assert_eq!(row.assessment["principal"], "viewer");
+        let trace = load_trace("headless role", &fs::read_to_string(&row.trace).unwrap()).unwrap();
+        assert_eq!(trace.principal(), Some("viewer"));
+        assert_eq!(
+            score(
+                &case,
+                row.variant,
+                &trace,
+                &row.trial_id,
+                &StateEvidence::from_trace(&trace, &row.trial_id)
+            )
+            .verdict,
+            rikyu_evals_core::Outcome::Pass
+        );
     }
 }

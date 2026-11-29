@@ -130,6 +130,7 @@ pub struct Inventory {
     pub keys: Keys,
 }
 pub fn inventory(cases: &[Case], config: &ReleaseConfig, keys: Keys) -> Result<Inventory> {
+    validate_cases(cases)?;
     config.validate()?;
     let mut slots = Vec::new();
     for case in cases {
@@ -173,6 +174,8 @@ pub fn inventory(cases: &[Case], config: &ReleaseConfig, keys: Keys) -> Result<I
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Evidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal: Option<String>,
     pub slot_id: String,
     pub batch_id: String,
     pub recorded_at: u64,
@@ -192,6 +195,12 @@ impl Evidence {
         row: &crate::report::Row,
     ) -> Self {
         Self {
+            principal: row.principal.clone().or_else(|| {
+                row.assessment
+                    .get("principal")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            }),
             slot_id,
             batch_id,
             recorded_at,
@@ -300,6 +309,15 @@ pub fn check(
         cells: BTreeMap::new(),
         exit_code: 0,
     };
+    if cached.iter().chain(current).any(|e| e.principal.is_some()) {
+        report.exit_code = 2;
+        report.missing = report.expected;
+        report.reasons.push(
+            "release does not support principal evidence until a release contract for roles exists"
+                .into(),
+        );
+        return report;
+    }
     let ids: BTreeSet<_> = inventory.slots.iter().map(|s| s.id.as_str()).collect();
     let records: Vec<_> = cached
         .iter()
@@ -453,4 +471,15 @@ pub fn http_target_identity(upstream: &str) -> Result<String> {
         return Err("HTTP target must be an absolute http(s) URL".into());
     }
     Ok(url.to_string())
+}
+
+/// Release 1.0 has no roles in slot identity or permission enforcement contract.
+pub fn validate_cases(cases: &[Case]) -> Result<()> {
+    if cases.iter().any(|c| c.permissions.is_some()) {
+        return Err(
+            "release rejects permission-bearing cases until a release contract for roles exists"
+                .into(),
+        );
+    }
+    Ok(())
 }

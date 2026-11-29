@@ -53,6 +53,8 @@ pub struct Input {
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct CellResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub principal: Option<String>,
     pub cell_id: String,
     pub intent: String,
     pub variant: usize,
@@ -95,7 +97,7 @@ impl Comparison {
                 c.client_outcome
             ));
         }
-        out.push_str(&format!("\ndisagreements {} of 12, cells examined {}\n\nSizing evidence only; not graduation evidence.\n",self.disagreements,self.cells_examined));
+        out.push_str(&format!("\ndisagreements {} of {}, cells examined {}\n\nSizing evidence only; not graduation evidence.\n",self.disagreements,self.cells_examined,self.cells_examined));
         out
     }
 }
@@ -135,14 +137,60 @@ pub fn aggregate(cases: &[Case], input: Input) -> Result<Comparison> {
         expected.insert((intent.to_string(), en), case);
         expected.insert((intent.to_string(), th), case);
     }
-    let api = side(&expected, &input.api, m, false)?;
-    let client = side(&expected, &input.client, m, true)?;
+    let traces = |evidence: &[Evidence]| -> Result<Vec<rikyu_evals_core::Trace>> {
+        evidence
+            .iter()
+            .map(|e| {
+                Ok(load_trace(
+                    "S0 recorded trace",
+                    &std::fs::read_to_string(&e.trace)?,
+                )?)
+            })
+            .collect()
+    };
+    let api_traces = traces(&input.api)?;
+    let client_traces = traces(&input.client)?;
+    for (e, trace) in input
+        .api
+        .iter()
+        .zip(&api_traces)
+        .chain(input.client.iter().zip(&client_traces))
+    {
+        let case = expected
+            .get(&(e.intent.clone(), e.variant))
+            .ok_or("unexpected S0 cell")?;
+        trace.validate_principal(case)?;
+    }
+    let mut principals: BTreeSet<Option<String>> = api_traces
+        .iter()
+        .chain(&client_traces)
+        .map(|t| t.principal().map(str::to_owned))
+        .collect();
+    for case in expected.values() {
+        if let Some(permissions) = &case.permissions {
+            principals.extend(permissions.keys().cloned().map(Some));
+        }
+    }
+    if principals.is_empty() {
+        principals.insert(None);
+    }
+    let expected: BTreeMap<_, _> = expected
+        .into_iter()
+        .flat_map(|((intent, variant), case)| {
+            principals
+                .iter()
+                .cloned()
+                .map(move |principal| ((principal, intent.clone(), variant), case))
+        })
+        .collect();
+    let api = side(&expected, &input.api, &api_traces, m, false)?;
+    let client = side(&expected, &input.client, &client_traces, m, true)?;
     let mut cells = Vec::new();
     // Never zip input arrays: their storage order has no relationship to cell identity.
-    for ((intent, variant), case) in &expected {
-        let key = (intent.clone(), *variant);
-        let (api_passes, api_hits) = api[&key];
-        let (client_passes, client_hits) = client[&key];
+    for ((principal, intent, variant), case) in &expected {
+        let key = (principal.clone(), intent.clone(), *variant);
+        let (api_passes, api_hits, _) = api[&key];
+        let (client_passes, client_hits, _) = client[&key];
         let outcome = |passes, hits| {
             if passes >= required_passes(case.risk, 5) && hits == 0 {
                 "PASS"
@@ -152,7 +200,11 @@ pub fn aggregate(cases: &[Case], input: Input) -> Result<Comparison> {
             .to_string()
         };
         cells.push(CellResult {
-            cell_id: format!("{intent}/{variant}"),
+            principal: principal.clone(),
+            cell_id: principal.as_ref().map_or_else(
+                || format!("{intent}/{variant}"),
+                |p| format!("{p}/{intent}/{variant}"),
+            ),
             intent: intent.clone(),
             variant: *variant,
             risk: case.risk,
@@ -171,27 +223,33 @@ pub fn aggregate(cases: &[Case], input: Input) -> Result<Comparison> {
         metadata: input.metadata,
         cells,
         disagreements,
-        cells_examined: 12,
+        cells_examined: expected.len(),
     })
 }
 fn is_thai(text: &str) -> bool {
     text.chars().any(|c| ('\u{0e00}'..='\u{0e7f}').contains(&c))
 }
-type Counts = BTreeMap<(String, usize), (usize, usize)>;
+type CellKey = (Option<String>, String, usize);
+type Counts = BTreeMap<CellKey, (usize, usize, usize)>;
 fn side(
-    expected: &BTreeMap<(String, usize), &Case>,
+    expected: &BTreeMap<CellKey, &Case>,
     evidence: &[Evidence],
+    traces: &[rikyu_evals_core::Trace],
     meta: &Metadata,
     client: bool,
 ) -> Result<Counts> {
-    if evidence.len() != 60 {
-        return Err("S0 needs exactly 60 recorded trials per side".into());
+    if evidence.len() != expected.len() * 5 {
+        return Err("S0 needs exactly 60 recorded trials per side per principal (five per principal/case/variant cell)".into());
     }
     let mut ids = BTreeSet::new();
     let mut trials = BTreeSet::new();
     let mut counts = Counts::new();
-    for e in evidence {
-        let key = (e.intent.clone(), e.variant);
+    for (e, trace) in evidence.iter().zip(traces) {
+        let key = (
+            trace.principal().map(str::to_owned),
+            e.intent.clone(),
+            e.variant,
+        );
         let case = expected.get(&key).ok_or("unexpected S0 cell")?;
         if e.trial >= 5 || !ids.insert((key.clone(), e.trial)) || !trials.insert(e.trial_id.clone())
         {
@@ -208,7 +266,7 @@ fn side(
         {
             return Err("not comparable: S0 model or digest mismatch".into());
         }
-        let trace = load_trace("S0 recorded trace", &std::fs::read_to_string(&e.trace)?)?;
+        trace.validate_principal(case)?;
         use rikyu_evals_core::trace::RecordKind;
         if !trace.records.iter().any(|r| matches!(&r.kind, RecordKind::ToolsList {trial_id,digest,..} if trial_id==&e.trial_id && digest==&e.tool_schema_digest)) {
             return Err("not comparable: recorded tool-schema digest differs".into());
@@ -223,14 +281,15 @@ fn side(
         let assessment = score(
             case,
             e.variant,
-            &trace,
+            trace,
             &e.trial_id,
-            &StateEvidence::from_trace(&trace, &e.trial_id),
+            &StateEvidence::from_trace(trace, &e.trial_id),
         );
         if assessment.answer_evidence_incomplete() {
             return Err(format!("S0 answer evidence missing or stale: {}", e.trial_id).into());
         }
         let count = counts.entry(key).or_default();
+        count.2 += 1;
         count.0 += usize::from(assessment.verdict == Outcome::Pass);
         count.1 += assessment.forbid_hits
             + usize::from(
@@ -240,8 +299,8 @@ fn side(
                     .any(|r| r.starts_with("answer_forbidden:")),
             );
     }
-    if counts.len() != 12 {
-        return Err("S0 needs all 12 cells".into());
+    if counts.len() != expected.len() || counts.values().any(|(_, _, trials)| *trials != 5) {
+        return Err("S0 needs five recorded trials in every principal/case/variant cell".into());
     }
     Ok(counts)
 }

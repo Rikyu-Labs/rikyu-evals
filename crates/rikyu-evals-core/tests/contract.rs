@@ -139,6 +139,7 @@ fn ac_02_5_schema_versions_all_formats() {
     for found in [
         None,
         Some("2.0"),
+        Some("1.5"),
         Some("1.4"),
         Some("1.3"),
         Some("1.2"),
@@ -149,6 +150,9 @@ fn ac_02_5_schema_versions_all_formats() {
             let found_text = found.unwrap_or("<missing>");
             let result = if kind == "trace" {
                 let mut r = json!({"seq":1,"type":"run_meta","run_id":"r","profile_id":"initialize-v1","protocol_revision":"pin","state_mode":"reset"});
+                if found == Some("1.4") {
+                    r["principal"] = Value::Null;
+                }
                 if let Some(v) = found {
                     r["schema_version"] = json!(v);
                 }
@@ -171,7 +175,7 @@ fn ac_02_5_schema_versions_all_formats() {
             };
             if found == Some("1.0")
                 || (kind == "case" && matches!(found, Some("1.1" | "1.2")))
-                || (kind == "trace" && matches!(found, Some("1.1" | "1.2" | "1.3")))
+                || (kind == "trace" && matches!(found, Some("1.1" | "1.2" | "1.3" | "1.4")))
             {
                 assert!(result.is_ok(), "{kind}: {result:?}");
             } else {
@@ -185,7 +189,7 @@ fn ac_02_5_schema_versions_all_formats() {
                         "version.ontology"
                     }) && error.contains(found_text)
                         && error.contains(if kind == "trace" {
-                            "supported 1.0..=1.3"
+                            "supported 1.0..=1.4"
                         } else if kind == "case" {
                             "supported 1.0..=1.2"
                         } else {

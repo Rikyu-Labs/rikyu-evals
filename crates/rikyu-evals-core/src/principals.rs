@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 pub struct Principals {
     pub schema_version: String,
     pub principals: Vec<Principal>,
+    #[serde(default)]
+    pub denial_markers: Vec<DenialMarker>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +34,9 @@ impl Principals {
             raw.get("schema_version").and_then(|v| v.as_str()),
         )?;
         let manifest: Self = serde_json::from_value(raw).map_err(|e| format!("principals: {e}"))?;
+        for marker in &manifest.denial_markers {
+            marker.validate()?;
+        }
         let mut ids = BTreeSet::new();
         for p in &manifest.principals {
             if p.id.is_empty()
@@ -95,4 +100,47 @@ pub fn assess(
     } else {
         (Outcome::Pass, "pass")
     }
+}
+
+/// No MCP/tool error is a denial by default. Both fields, when present, must match.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DenialMarker {
+    #[serde(default)]
+    pub code: Option<i64>,
+    #[serde(default)]
+    pub message_regex: Option<String>,
+}
+impl DenialMarker {
+    fn validate(&self) -> Result<(), String> {
+        if self.code.is_none() && self.message_regex.is_none() {
+            return Err("denial marker requires code and/or message_regex".into());
+        }
+        if let Some(pattern) = &self.message_regex {
+            if pattern.trim().is_empty() {
+                return Err("denial marker message_regex must be nonempty".into());
+            }
+            regex::Regex::new(pattern).map_err(|_| "invalid denial marker message_regex")?;
+        }
+        Ok(())
+    }
+}
+/// Authentication markers override configured denials. Unknown failures remain invalid.
+pub fn confirmed_denial(markers: &[DenialMarker], code: Option<i64>, message: &str) -> bool {
+    if authentication_error(code, message) {
+        return false;
+    }
+    markers.iter().any(|m| {
+        m.validate().is_ok()
+            && m.code.is_none_or(|c| Some(c) == code)
+            && m.message_regex
+                .as_ref()
+                .is_none_or(|p| regex::Regex::new(p).unwrap().is_match(message))
+    })
+}
+
+/// Shared guard also checks all error messages before matching any denial candidate.
+pub fn authentication_error(code: Option<i64>, message: &str) -> bool {
+    let auth = regex::Regex::new(r"(?i)(unauthenticated|unauthori[sz]ed|not[ _-]+authenticated|\b401\b|(?:expired|invalid|missing|revoked)[ _-]*(?:credentials?|tokens?|sessions?|jwt|api[ _-]*keys?|auth(?:entication|orization)?)|(?:credentials?|tokens?|sessions?|jwt|api[ _-]*keys?|auth(?:entication|orization)?).{0,32}(?:expired|invalid|missing|revoked)|authentication[ _-]*(?:failed|required|failure))").unwrap();
+    code == Some(401) || auth.is_match(message)
 }

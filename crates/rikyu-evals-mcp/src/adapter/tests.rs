@@ -103,3 +103,109 @@ fn ac_01_2_http_profile_transport_mismatch() {
     assert!(stdio.validate_transport("streamable-http").is_err());
     assert_eq!(&http.handshake_rule[..4], &stdio.handshake_rule);
 }
+
+#[test]
+fn permission_errors_require_confirmed_manifest_denials() {
+    use rikyu_evals_core::principals::{DenialMarker, Observation, Permission, assess};
+    let markers = vec![DenialMarker {
+        code: Some(-32001),
+        message_regex: Some("(?i)^permission denied$".into()),
+    }];
+    let rpc = |message: &str| Err(Some((-32001, vec![message.to_owned()])));
+    let tool = |message: &str| {
+        Ok(
+            json!({"isError":true,"structuredContent":{"code":-32001,"message":message},"content":[{"type":"text","text":message}]}),
+        )
+    };
+    let denied = |r| matches!(r, Ok(PermissionReply::Denied));
+    assert!(denied(permission_response(Some(403), Err(None), &[])));
+    assert!(denied(permission_response(
+        Some(200),
+        rpc("permission denied"),
+        &markers
+    )));
+    assert!(denied(permission_response(
+        Some(200),
+        tool("permission denied"),
+        &markers
+    )));
+    // Conservative default, code AND regex matching, and unrecognised business errors.
+    for response in [
+        rpc("permission denied"),
+        tool("permission denied"),
+        rpc("validation failed"),
+        tool("validation failed"),
+        Err(Some((-32002, vec!["permission denied".into()]))),
+    ] {
+        assert!(permission_response(Some(200), response.clone(), &[]).is_err());
+        if response != rpc("permission denied") && response != tool("permission denied") {
+            assert!(permission_response(Some(200), response, &markers).is_err());
+        }
+    }
+    // Authentication wins even over broad, explicitly configured denial markers.
+    let broad = vec![DenialMarker {
+        code: Some(-32001),
+        message_regex: None,
+    }];
+    for message in [
+        "expired credentials",
+        "invalid credentials",
+        "credentials expired",
+        "invalid_token",
+        "token has expired",
+        "expired session",
+        "invalid JWT",
+        "authentication failed",
+        "unauthorized",
+        "permission denied: expired credentials",
+    ] {
+        for response in [rpc(message), tool(message)] {
+            let result = permission_response(Some(200), response, &broad);
+            assert!(result.is_err(), "{message} must be INVALID");
+            let (verdict, _) = assess(Permission::Deny, &[Observation::Invalid]);
+            assert_eq!(verdict, rikyu_evals_core::Outcome::Invalid);
+        }
+    }
+    for (status, response) in [
+        (Some(401), tool("permission denied")),
+        (Some(500), rpc("permission denied")),
+        (None, Err(None)),
+        (
+            Some(200),
+            Err(Some((401, vec!["permission denied".into()]))),
+        ),
+    ] {
+        assert!(permission_response(status, response, &broad).is_err());
+    }
+    // A matching error message cannot conceal authentication evidence in another candidate.
+    assert!(
+        permission_response(
+            Some(200),
+            Err(Some((
+                -32001,
+                vec!["permission denied".into(), "expired token".into()]
+            ))),
+            &markers
+        )
+        .is_err()
+    );
+    assert!(permission_response(Some(200), Ok(json!({"isError":true,"content":[{"type":"text","text":"expired token"}],"structuredContent":{"code":-32001,"message":"permission denied"}})), &markers).is_err());
+    let auth_code = vec![DenialMarker {
+        code: Some(401),
+        message_regex: None,
+    }];
+    assert!(
+        permission_response(
+            Some(200),
+            Err(Some((401, vec!["permission denied".into()]))),
+            &auth_code
+        )
+        .is_err()
+    );
+    let allowed = permission_response(
+        Some(200),
+        Ok(json!({"content":[],"isError":false})),
+        &markers,
+    );
+    assert!(matches!(allowed, Ok(PermissionReply::Allowed(_))));
+}

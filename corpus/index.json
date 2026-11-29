@@ -621,6 +621,11 @@
       "name": "answer-stale",
       "category": "answer",
       "path": "answer/stale"
+    },
+    {
+      "name": "principal-missing",
+      "category": "invalid",
+      "path": "invalid/principal-missing"
     }
   ],
   "reason_codes": [
@@ -637,6 +642,7 @@
     "no_state_adapter",
     "no_tool_listing",
     "pass",
+    "principal_evidence_missing",
     "protocol_revision_mismatch",
     "ref_mismatch",
     "reset_failed",

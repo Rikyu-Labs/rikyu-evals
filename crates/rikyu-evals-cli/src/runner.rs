@@ -60,6 +60,7 @@ impl From<StateMode> for rikyu_evals_core::trace::StateMode {
 }
 
 pub struct RunConfig {
+    pub principal: Option<String>,
     pub state_mode: StateMode,
     pub run_id: String,
     pub directory: PathBuf,
@@ -75,6 +76,12 @@ pub async fn run_matrix(
     providers: &[Box<dyn Provider>],
     config: &RunConfig,
 ) -> Result<Report> {
+    if config.release {
+        crate::release::validate_cases(cases)?;
+        if config.principal.is_some() {
+            return Err("release does not support principal evidence until a release contract for roles exists".into());
+        }
+    }
     let variants = cases.iter().map(|c| c.variants.len()).sum();
     let plan = Plan::new(
         cases.len(),
@@ -85,12 +92,16 @@ pub async fn run_matrix(
     )?;
     let mut report = Report::new(config.run_id.clone(), plan, config.release);
     report.set_state_mode(config.state_mode);
-    let recorder = Recorder::create_with_state_mode(
+    if config.principal.is_some() {
+        report.schema_version = "1.2".into();
+    }
+    let recorder = Recorder::create_with_principal(
         &config.directory.join("traces"),
         &config.run_id,
         "api-explicit-tools",
         false,
         config.state_mode.into(),
+        config.principal.as_deref(),
     )?;
     let mut budget = Budget::new(config.max_calls);
     let mut converted: Vec<Option<Value>> = vec![None; providers.len()];
@@ -147,7 +158,7 @@ pub async fn run_matrix(
                     let mut assessment_json = serde_json::to_value(&assessment)?;
                     record_state_availability(&mut assessment_json, config.state_mode, &state);
                     report.rows.push(Row {
-                        principal: None,
+                        principal: config.principal.clone(),
                         intent: case.intent.clone(),
                         variant,
                         trial: k,

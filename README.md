@@ -56,6 +56,9 @@ Assistant role matrices require explicit `--principal-matrix`; the default uses 
 principal. Existing runs without principals keep their report format and behavior.
 See [principals and permission probes](docs/principals.md) and the
 [two-role synthetic example](examples/principals/README.md).
+Denial defaults to tool HTTP 403; manifest error markers can opt into confirmed MCP denials.
+Trace 1.4 preserves principal identity for offline scoring and S0. Release rejects
+permission cases and principal evidence until a release contract for roles exists.
 
 ## Status and installation
 
@@ -142,7 +145,7 @@ processes. HTTP(S) runs refuse these ambient CA overrides by design. Build
 first, then run `./target/debug/rikyu-evals` directly (or use
 `$CARGO_TARGET_DIR/debug/rikyu-evals` with a custom target directory).
 
-Expect 70 initial requests / 560 maximum requests in the plan, six covered tools, and 124 parity fixtures with no mismatches. These checks do not execute the plan.
+Expect 70 initial requests / 560 maximum requests in the plan, six covered tools, and 125 parity fixtures with no mismatches. These checks do not execute the plan.
 
 ## Concepts
 

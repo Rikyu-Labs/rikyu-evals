@@ -292,3 +292,221 @@ fn empty_manifest_keeps_plan_bytes_and_write_refusal_precedes_credentials() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("refuses write"));
 }
+
+#[test]
+fn denial_markers_are_closed_validated_and_optional() {
+    for markers in [
+        "[{}]",
+        "[{message_regex: '['}]",
+        "[{message_regex: ''}]",
+        "[{code: nope}]",
+        "[{typo: denied}]",
+    ] {
+        assert!(
+            Principals::load(&format!(
+                "schema_version: '1.0'\nprincipals: []\ndenial_markers: {markers}"
+            ))
+            .is_err()
+        );
+    }
+    let manifest = Principals::load("schema_version: '1.0'\nprincipals: []\ndenial_markers: [{code: -32001}, {message_regex: '^permission denied$'}, {code: -32002, message_regex: '^forbidden$'}]").unwrap();
+    use rikyu_evals_core::principals::confirmed_denial;
+    assert!(confirmed_denial(
+        &manifest.denial_markers,
+        Some(-32001),
+        "role blocked"
+    ));
+    assert!(confirmed_denial(
+        &manifest.denial_markers,
+        None,
+        "permission denied"
+    ));
+    assert!(confirmed_denial(
+        &manifest.denial_markers,
+        Some(-32002),
+        "forbidden"
+    ));
+    assert!(!confirmed_denial(
+        &manifest.denial_markers,
+        Some(-32002),
+        "business failure"
+    ));
+    assert!(!confirmed_denial(&[], Some(-32001), "permission denied"));
+}
+
+#[test]
+fn principal_trace_schema_persistence_and_offline_score_require_identity() {
+    use rikyu_evals_core::{load_trace, score, scorer::StateEvidence, trace::StateMode};
+    use rikyu_evals_mcp::recorder::Recorder;
+    let temp = tempfile::tempdir().unwrap();
+    let recorder = Recorder::create_with_principal(
+        temp.path(),
+        "identity",
+        "test",
+        false,
+        StateMode::Reset,
+        Some("viewer"),
+    )
+    .unwrap();
+    recorder.set_transport("streamable-http").unwrap();
+    recorder.set_client_isolation("isolated").unwrap();
+    assert_eq!(recorder.live_trace().principal(), Some("viewer"));
+    let path = recorder.path();
+    drop(recorder);
+    let resumed = Recorder::resume(&path, "identity").unwrap();
+    assert_eq!(resumed.trace().unwrap().principal(), Some("viewer"));
+    assert_eq!(resumed.trace().unwrap().schema_version, "1.4");
+    let text =
+        fs::read_to_string(support::root().join("fixtures/traces/no-tool-0-en.jsonl")).unwrap();
+    let (header, rest) = text.split_once('\n').unwrap();
+    let original: serde_json::Value = serde_json::from_str(header).unwrap();
+    let mut case = support::case("no-tool");
+    case.schema_version = "1.2".into();
+    case.permissions =
+        Some(serde_json::from_value(json!({"viewer":"deny","admin":"allow"})).unwrap());
+    for principal in [None, Some("viewer"), Some("admin"), Some("unknown")] {
+        let mut header = original.clone();
+        header["schema_version"] = json!("1.4");
+        header["state_mode"] = json!("reset");
+        header["principal"] = json!(principal);
+        let source = format!("{header}\n{rest}");
+        let trace = load_trace("principal trace", &source).unwrap();
+        let a = score(
+            &case,
+            0,
+            &trace,
+            "t1",
+            &StateEvidence::from_trace(&trace, "t1"),
+        );
+        let valid = matches!(principal, Some("viewer" | "admin"));
+        assert_eq!(a.verdict == Outcome::Pass, valid, "{principal:?}: {a:?}");
+        assert_eq!(a.principal.as_deref(), principal);
+        if !valid {
+            assert_eq!(a.reason_code, "principal_evidence_missing");
+        }
+        let trace_file = temp.path().join("score.jsonl");
+        let case_file = temp.path().join("case.json");
+        fs::write(&trace_file, &source).unwrap();
+        fs::write(&case_file, serde_json::to_string(&case).unwrap()).unwrap();
+        let out = support::command()
+            .arg("score")
+            .arg("--trace")
+            .arg(trace_file)
+            .arg("--case")
+            .arg(case_file)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            valid,
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let assessment: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(assessment["principal"], json!(principal));
+    }
+    for version in ["1.0", "1.1", "1.2", "1.3", "1.4"] {
+        let mut header = original.clone();
+        header["schema_version"] = json!(version);
+        header["state_mode"] = json!("reset");
+        let source = format!("{header}\n{rest}");
+        if version == "1.4" {
+            assert!(
+                load_trace("missing", &source)
+                    .unwrap_err()
+                    .contains("principal required")
+            );
+        } else {
+            let trace = load_trace("legacy", &source).unwrap();
+            assert_eq!(trace.principal(), None);
+            assert_eq!(
+                score(
+                    &case,
+                    0,
+                    &trace,
+                    "t1",
+                    &StateEvidence::from_trace(&trace, "t1")
+                )
+                .verdict,
+                Outcome::Invalid
+            );
+            header["principal"] = json!("viewer");
+            assert!(
+                load_trace("legacy spoof", &format!("{header}\n{rest}"))
+                    .unwrap_err()
+                    .contains("requires trace schema_version 1.4")
+            );
+        }
+    }
+}
+
+#[test]
+fn release_cli_refuses_permission_cases_and_principals_before_planning() {
+    let temp = tempfile::tempdir().unwrap();
+    let cases = support::case_dir(temp.path(), "no-tool");
+    let file = cases.join("no-tool.yaml");
+    fs::write(
+        &file,
+        fs::read_to_string(&file).unwrap().replace("'1.0'", "'1.2'")
+            + "\npermissions: {viewer: deny, admin: allow}\n",
+    )
+    .unwrap();
+    for plan in [false, true] {
+        let mut command = support::command();
+        command.args(["run", "--release", "--cases"]).arg(&cases);
+        if plan {
+            command.arg("--plan");
+        }
+        let out = command.output().unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("release rejects permission-bearing cases")
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("inventory:"));
+    }
+    let out = support::command()
+        .args([
+            "run",
+            "--release",
+            "--plan",
+            "--principals",
+            "does-not-exist.yaml",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("release does not support principal evidence or configuration")
+    );
+}
+
+#[test]
+fn report_one_viewer_failure_cannot_pool_with_four_admin_passes() {
+    let mut report: Report =
+        serde_json::from_str(include_str!("support/state-mode/reset-report.json")).unwrap();
+    let template = report.rows[0].clone();
+    report.rows = (0..5)
+        .map(|k| {
+            let mut row = template.clone();
+            row.trial = k;
+            row.principal = Some(if k == 0 { "viewer" } else { "admin" }.into());
+            row.verdict = if k == 0 { "FAIL" } else { "PASS" }.into();
+            row.forbid_hits = 0;
+            row
+        })
+        .collect();
+    assert_ne!(report.exit_code(), 0);
+    let temp = tempfile::tempdir().unwrap();
+    report.write(temp.path()).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(temp.path().join("report.json")).unwrap())
+            .unwrap();
+    assert_eq!(json["cells"].as_array().unwrap().len(), 2);
+    let cells = json["cells"].as_array().unwrap();
+    let viewer = cells.iter().find(|c| c["principal"] == "viewer").unwrap();
+    assert_eq!(viewer["pass"], 0);
+    let admin = cells.iter().find(|c| c["principal"] == "admin").unwrap();
+    assert_eq!(admin["pass"], 4);
+}

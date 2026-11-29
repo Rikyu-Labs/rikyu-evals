@@ -140,9 +140,13 @@ impl Session {
                 .await?,
         )?)
     }
-    /// Deterministic permission probe: only typed MCP errors, isError and tool HTTP 403
-    /// are denials. HTTP 401 and all connection/initialization failures stay invalid.
-    pub async fn permission_call(&self, name: &str, args: Value) -> Result<PermissionReply> {
+    /// Only HTTP 403 or manifest-declared error markers confirm a denial.
+    pub async fn permission_call(
+        &self,
+        name: &str,
+        args: Value,
+        markers: &[rikyu_evals_core::principals::DenialMarker],
+    ) -> Result<PermissionReply> {
         self.check_scope()?;
         if let Some(scope) = &self.scope {
             scope.lock().unwrap().post_status = None;
@@ -162,24 +166,27 @@ impl Session {
             .scope
             .as_ref()
             .and_then(|s| s.lock().unwrap().post_status);
-        if status == Some(401) {
-            return Err("probe authentication failed (HTTP 401)".into());
+        let response = match result {
+            Ok(Ok(CallToolResponse::Complete(result))) => Ok(serde_json::to_value(result)?),
+            Ok(Err(rmcp::ServiceError::McpError(error))) => Err(Some((
+                error.code.0 as i64,
+                vec![
+                    error.message.to_string(),
+                    error
+                        .data
+                        .as_ref()
+                        .map(Value::to_string)
+                        .unwrap_or_default(),
+                ],
+            ))),
+            _ => Err(None),
+        };
+        let reply = permission_response(status, response, markers)?;
+        // A tool HTTP denial may close the transport; successful protocol replies must stay scoped.
+        if status != Some(403) {
+            self.check_scope()?;
         }
-        if status == Some(403) {
-            return Ok(PermissionReply::Denied);
-        }
-        match result {
-            Ok(Ok(CallToolResponse::Complete(result))) => {
-                self.check_scope()?;
-                if result.is_error == Some(true) {
-                    Ok(PermissionReply::Denied)
-                } else {
-                    Ok(PermissionReply::Allowed(serde_json::to_value(result)?))
-                }
-            }
-            Ok(Err(rmcp::ServiceError::McpError(_))) => Ok(PermissionReply::Denied),
-            _ => Err("probe transport or protocol failure".into()),
-        }
+        Ok(reply)
     }
     pub async fn close(self) -> Result<()> {
         self.service.cancel().await?;
@@ -401,5 +408,54 @@ impl StdioServer {
         let mut server = Self::new("");
         server.http = Some(HttpServer::new(url));
         server
+    }
+}
+
+fn permission_response(
+    status: Option<u16>,
+    response: std::result::Result<Value, Option<(i64, Vec<String>)>>,
+    markers: &[rikyu_evals_core::principals::DenialMarker],
+) -> Result<PermissionReply> {
+    if status == Some(401) {
+        return Err("probe authentication failed (HTTP 401)".into());
+    }
+    if status == Some(403) {
+        return Ok(PermissionReply::Denied);
+    }
+    if status.is_some_and(|s| !(200..300).contains(&s)) {
+        return Err("probe HTTP failure".into());
+    }
+    let (code, messages) = match response {
+        Ok(value) if value["isError"] != true => return Ok(PermissionReply::Allowed(value)),
+        Ok(value) => {
+            let normalized = rikyu_evals_core::normalize_result(&value)?;
+            let code = normalized.value.get("code").and_then(Value::as_i64);
+            let messages = vec![
+                normalized
+                    .error
+                    .as_ref()
+                    .and_then(|e| e["message"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+                normalized
+                    .value
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ];
+            (code, messages)
+        }
+        Err(Some((code, message))) => (Some(code), message),
+        Err(None) => return Err("probe transport or protocol failure".into()),
+    };
+    if !rikyu_evals_core::principals::authentication_error(code, &messages.join(" "))
+        && messages
+            .iter()
+            .any(|message| rikyu_evals_core::principals::confirmed_denial(markers, code, message))
+    {
+        Ok(PermissionReply::Denied)
+    } else {
+        Err("probe unrecognised or authentication error".into())
     }
 }

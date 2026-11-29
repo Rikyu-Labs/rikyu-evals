@@ -5,3 +5,7 @@ principals:
     headers_env: RIKYU_VIEWER_HEADERS
   - id: admin
     headers_env: RIKYU_ADMIN_HEADERS
+
+# Synthetic denial text only; the default recognises only tool HTTP 403.
+denial_markers:
+  - message_regex: '^permission denied$'

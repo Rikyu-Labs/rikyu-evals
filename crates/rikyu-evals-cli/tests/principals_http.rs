@@ -24,10 +24,18 @@ async fn server(mode: &'static str) -> MockServer {
                 if deny && mode == "http-deny" { return ResponseTemplate::new(403); }
                 if mode == "tool-auth" { return ResponseTemplate::new(401); }
                 if mode == "transport" { return ResponseTemplate::new(500); }
+                if mode == "rpc-expired" || mode == "rpc-invalid" || mode == "rpc-unknown" {
+                    let message = match mode { "rpc-expired" => "credentials expired", "rpc-invalid" => "invalid credentials", _ => "business validation failed" };
+                    return ResponseTemplate::new(200).set_body_json(json!({"jsonrpc":"2.0","id":body["id"],"error":{"code":-32001,"message":message}}));
+                }
+                if mode == "tool-expired" || mode == "tool-invalid" || mode == "tool-unknown" {
+                    let message = match mode { "tool-expired" => "credentials expired", "tool-invalid" => "invalid credentials", _ => "business validation failed" };
+                    return ResponseTemplate::new(200).set_body_json(json!({"jsonrpc":"2.0","id":body["id"],"result":{"isError":true,"content":[{"type":"text","text":message}]}}));
+                }
                 if deny && mode == "rpc-deny" {
                     return ResponseTemplate::new(200).set_body_json(json!({"jsonrpc":"2.0","id":body["id"],"error":{"code":-32001,"message":format!("denied {VIEWER} {ADMIN}")}}));
                 }
-                json!({"content":[{"type":"text","text":format!("synthetic {VIEWER} {ADMIN}")}],"isError":deny})
+                json!({"content":[{"type":"text","text":format!("permission denied {VIEWER} {ADMIN}")}],"isError":deny})
             }
             "rikyu/reset" => json!({"reset":true}),
             "rikyu/snapshot" => json!({"snapshot":{},"cursor":0}),
@@ -50,7 +58,7 @@ fn inputs(path: &Path, intent: &str) -> (std::path::PathBuf, std::path::PathBuf)
     )
     .unwrap();
     let manifest = path.join("principals.yaml");
-    fs::write(&manifest, "schema_version: '1.0'\nprincipals: [{id: viewer, headers_env: VIEWER_HEADERS}, {id: admin, headers_file: admin.headers}]\n").unwrap();
+    fs::write(&manifest, "schema_version: '1.0'\nprincipals: [{id: viewer, headers_env: VIEWER_HEADERS}, {id: admin, headers_file: admin.headers}]\ndenial_markers: [{code: -32001, message_regex: '^denied '}, {message_regex: '^permission denied '}]\n").unwrap();
     fs::write(
         path.join("admin.headers"),
         format!("Authorization: Bearer {ADMIN}\n"),
@@ -114,6 +122,12 @@ async fn probe_role_grid_controls_auth_and_scrubbing() {
         ("transport", "INVALID", "permission_unavailable"),
         ("rpc-deny", "PASS", "pass"),
         ("http-deny", "PASS", "pass"),
+        ("rpc-expired", "INVALID", "permission_unavailable"),
+        ("rpc-invalid", "INVALID", "permission_unavailable"),
+        ("rpc-unknown", "INVALID", "permission_unavailable"),
+        ("tool-expired", "INVALID", "permission_unavailable"),
+        ("tool-invalid", "INVALID", "permission_unavailable"),
+        ("tool-unknown", "INVALID", "permission_unavailable"),
     ] {
         let server = server(mode).await;
         let (temp, output) = execute(&server, "none", "plan-only").await;
@@ -246,6 +260,14 @@ async fn assistant_roles_are_opt_in_and_never_merge_cells() {
             assert_eq!(row["verdict"], "PASS", "{row}");
             assert_eq!(row["assessment"]["reason_code"], "pass", "{row}");
             assert!(row["error"].is_null(), "{row}");
+            let trace = rikyu_evals_core::load_trace(
+                "assistant principal",
+                &fs::read_to_string(row["trace"].as_str().unwrap()).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(trace.schema_version, "1.4");
+            assert_eq!(trace.principal(), row["principal"].as_str());
+            assert_eq!(row["assessment"]["principal"], row["principal"]);
         }
         assert_eq!(
             report["rows"].as_array().unwrap().len(),

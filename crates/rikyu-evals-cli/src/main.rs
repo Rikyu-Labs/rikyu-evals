@@ -100,9 +100,9 @@ struct LintArgs {
 }
 #[derive(Args)]
 struct Run {
-    #[arg(long, conflicts_with = "release")]
+    #[arg(long)]
     principals: Option<PathBuf>,
-    #[arg(long, requires = "principals", conflicts_with = "release")]
+    #[arg(long, requires = "principals")]
     principal_matrix: bool,
     #[arg(long)]
     release: bool,
@@ -464,6 +464,7 @@ async fn execute(cli: Cli) -> Result<u8> {
                     directory: args.output.clone(),
                     state_mode: args.state_mode,
                     allow_write: args.allow_write_probe,
+                    denial_markers: manifest.denial_markers.clone(),
                 },
             )
             .await?;
@@ -473,6 +474,12 @@ async fn execute(cli: Cli) -> Result<u8> {
             Ok(report.exit_code())
         }
         Commands::Run(mut run) => {
+            if run.release {
+                rikyu_evals_cli::release::validate_cases(&cases(&run.matrix.cases)?)?;
+                if run.principals.is_some() {
+                    return Err("release does not support principal evidence or configuration until a release contract for roles exists".into());
+                }
+            }
             let manifest = rikyu_evals_cli::principals::load(run.principals.as_deref())?;
             if !manifest.principals.is_empty()
                 && (run.server_url.is_none()
@@ -713,15 +720,13 @@ async fn execute(cli: Cli) -> Result<u8> {
                     child_directory.clone(),
                     child_plan,
                     &headers,
+                    principal.clone(),
                     &trust,
                     qualification,
                     run.max_calls.saturating_sub(report.requests),
                     run.max_client_runs.saturating_sub(report.rows.len()),
                 )
                 .await?;
-                for row in &mut child.rows {
-                    row.principal = principal.clone();
-                }
                 if principal.is_some() {
                     child.schema_version = "1.2".into();
                 }
@@ -848,6 +853,7 @@ async fn assistant_run(
     directory: PathBuf,
     plan: Plan,
     headers: &[String],
+    principal: Option<String>,
     trust: &rikyu_evals_mcp::trust::TrustPolicy,
     qualification: rikyu_evals_mcp::QualificationStatus,
     max_calls: usize,
@@ -861,6 +867,7 @@ async fn assistant_run(
         run_headless(
             cases,
             &HeadlessConfig {
+                principal: principal.clone(),
                 state_mode: run.state_mode,
                 client_isolation: run.client_isolation,
                 binary: run.claude_bin.clone(),
@@ -912,6 +919,7 @@ async fn assistant_run(
             cases,
             &providers,
             &RunConfig {
+                principal: principal.clone(),
                 run_id,
                 directory: directory.clone(),
                 server: match &run.server_url {
@@ -967,6 +975,8 @@ fn http_server(
 async fn release_check(run: &Run) -> Result<u8> {
     use rikyu_evals_cli::release::{self, Keys, ReleaseConfig};
     use rikyu_evals_mcp::recorder::digest;
+    let cases = cases(&run.matrix.cases)?;
+    release::validate_cases(&cases)?;
     let config = ReleaseConfig::load(&std::fs::read_to_string(&run.release_config)?)?;
     let transport = if config.target.starts_with("http://") || config.target.starts_with("https://")
     {
@@ -994,7 +1004,6 @@ async fn release_check(run: &Run) -> Result<u8> {
         &typed_profile,
         run.protocol_profile.as_deref(),
     )?;
-    let cases = cases(&run.matrix.cases)?;
     let (_, fixtures) = policy(&run.matrix.cases)?;
     let trust = rikyu_evals_mcp::trust::TrustPolicy::from_ca_file(run.ca_file.as_deref())?;
     if transport == "streamable-http" {
@@ -1109,6 +1118,7 @@ async fn release_check(run: &Run) -> Result<u8> {
                         &[selected],
                         &[Box::new(provider)],
                         &RunConfig {
+                            principal: None,
                             run_id: run_id.clone(),
                             directory: cell_dir,
                             server,
@@ -1137,6 +1147,7 @@ async fn release_check(run: &Run) -> Result<u8> {
                     run_headless(
                         &[selected],
                         &HeadlessConfig {
+                            principal: None,
                             state_mode: run.state_mode,
                             client_isolation: run.client_isolation,
                             binary: run.claude_bin.clone(),

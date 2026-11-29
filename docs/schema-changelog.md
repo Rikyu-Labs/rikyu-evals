@@ -127,7 +127,8 @@ Case readers now accept 1.0 through 1.2. Optional `permissions` requires case 1.
 and maps principal labels to `allow` or `deny`. Lint validates exact membership
 against a separate `--principals` manifest. The manifest is a closed 1.0 contract:
 `principals: [{id, headers_env | headers_file}]`; credentials stay outside core.
-Ontology, seed fixtures, trace and release contracts retain their existing versions.
+Ontology and seed fixture versions are unchanged. See trace 1.4 below; release
+1.0 rejects role/permission evidence.
 
 Principal-aware reports declare 1.2 and add optional `rows[].principal` plus labels
 in cell/intent summaries. More than one exercised principal adds `principal_grid`
@@ -139,3 +140,21 @@ Probe reports contain no raw tool payloads or credentials. CSV reuses the existi
 exporter and appends a principal column only for principal-aware rows. All legacy
 report fields and output bytes remain unchanged when principals are absent.
 See [principals](principals.md) for denial, state and write-probe semantics.
+
+## Trace 1.4 and permission evidence hardening — 2026-11-29
+
+Trace readers accept 1.0–1.4. New writers require `run_meta.principal`, either a
+manifest label or explicit null; 1.0–1.3 traces have no principal and reject that
+field. Offline scoring retains the label and makes missing/unknown identity for
+permission-bearing cases INVALID (`principal_evidence_missing`). S0 groups by
+principal/intent/variant with five trials per role per side per cell, and rejects
+incomplete role batches. Legacy unlabelled report bytes are unchanged.
+
+Principal manifest 1.0 adds optional `denial_markers` (integer `code` and/or
+`message_regex`; fields within a marker AND, markers OR). Its conservative default
+is empty: only tool HTTP 403 is Denied. Authentication markers override configured
+MCP/tool denials; HTTP 401, transport failures and unrecognised errors are INVALID.
+Release 1.0 rejects permission-bearing cases and principal evidence/configuration,
+including plans and cached/current rows, until a release contract for roles exists.
+The parity corpus adds a missing-principal INVALID fixture and a 27th reason code;
+the reviewed parity floor is unchanged.

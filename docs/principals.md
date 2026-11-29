@@ -61,18 +61,43 @@ calls are INVALID, not guessed or silently passed. Independent calls continue so
 in other accepted alternatives remain observable. Empty trajectories cannot establish
 permission enforcement and are refused.
 
-Denial recognition is deliberately structural:
+Denial recognition requires confirmed permission evidence:
 
 | Observation | Meaning |
 |---|---|
 | Successful `tools/call` result without `isError: true` | Allowed |
-| Tool result with `isError: true`, a typed MCP RPC error from `tools/call`, or HTTP 403 responding to that tool POST | Denied |
-| HTTP 401, initialization/authentication failure (including initialization HTTP 403), timeout, malformed protocol response, or lost transport | INVALID |
+| HTTP 403 responding to the tool POST, or an MCP/tool error matching a manifest denial marker | Denied |
+| HTTP 401, expired/invalid credential markers, unrecognised MCP/tool errors, initialization failure (including initialization HTTP 403), timeout, malformed protocol response, or lost transport | INVALID |
 
-This convention treats **every** MCP/tool error as denial; servers whose errors mean
-validation/business failures need narrowly authored known-good calls. No free-text
-error matching or user-defined denial expressions are used in this slice. HTTP 401
-never proves correct permission enforcement. There is no retry or assistant interaction.
+The conservative default is an empty `denial_markers` list: **only tool HTTP 403**
+confirms denial. Neither `isError: true` nor an RPC error alone proves permission
+enforcement. Declare only your server's documented permission-specific errors:
+
+```yaml
+denial_markers:
+  - code: -32001
+    message_regex: '(?i)^permission denied(?:$|:)'
+  - message_regex: '^INSUFFICIENT_SCOPE$'
+```
+
+Markers are alternatives (OR). Within one marker, all supplied fields must match
+(AND); supply `code`, `message_regex`, or both. Codes are integers and regexes use
+Rust `regex` syntax; invalid/empty expressions and empty markers fail manifest
+validation before connecting. RPC codes/messages come from the error object
+(with error data available as a separate message candidate). Tool codes come from top-level
+`code` in `structuredContent`, or in JSON text content; message matching uses text
+content and the structured value's top-level `message` as separate candidates.
+Authentication checks inspect all candidates before any can confirm denial. Markers apply only to
+RPC errors or `isError: true` tool results, never successful tool payloads.
+
+Authentication markers override configured MCP/tool denials: code 401,
+unauthenticated/unauthorized, not authenticated, HTTP 401 text, authentication failed/required/failure,
+and expired/invalid/missing/revoked credentials, tokens, sessions, JWT, API keys or authentication
+markers (case insensitive, including underscore/hyphen separators and phrases
+such as `token has expired`). Unknown errors remain INVALID. Avoid generic error
+codes and broad regexes: declare permission-specific signals, never a catch-all.
+There is no retry or assistant interaction; authentication failure cannot PASS an
+expected-deny call.
 
 | Expected | Observed | Verdict / reason |
 |---|---|---|
@@ -126,6 +151,27 @@ Planning does not resolve principal credentials or connect. Execution uses separ
 trace directories/run ids for each role and a combined report. API request and client
 run caps apply across roles, not once per role. Headless execution retains the chosen
 client isolation policy. Reports continue to mark unqualified exploratory transports.
-Principal runs cannot use `--release`: verified subject/tenant binding, authentication
-epochs, per-role release slots and release evidence changes are deferred. Permission
-probes are exploratory evidence, not transport qualification or release approval.
+Trace schema **1.4** requires `run_meta.principal`: a label for a principal run,
+explicit `null` for an unlabelled run. API and headless runners set it before
+recording any evidence; it survives transport selection and client handoff. Legacy
+1.0–1.3 traces have no principal and cannot claim one. Offline `score` emits the
+trace principal in its assessment and returns INVALID (`principal_evidence_missing`)
+when a permission-bearing case has missing or unknown principal evidence. No role
+is inferred from paths, trial ids or report annotations.
+
+S0 reads principal identity from each trace and keys cells by principal, intent
+and variant. Each role requires five trials per side in every cell (60 per side
+per role); JSON cells carry the principal and Markdown cell ids include it.
+A single viewer FAIL plus four admin PASS trials is incomplete evidence for two
+roles and is rejected, never pooled into a 4/5 PASS. Ordinary report, grid and CSV
+aggregation likewise separates principals. Legacy unlabelled reports retain their
+existing representation; newly recorded unlabelled traces use 1.4 with null.
+
+Release rejects **all permission-bearing cases**, even without `--principals` and
+under `--release --plan`. It also rejects principal configuration and cached/current
+principal evidence, including principal labels retained when converting report rows
+to release evidence. No principal-free release slots can satisfy a permission case.
+These are explicit errors until a release contract for roles exists: verified
+subject/tenant binding, authentication epochs, per-role slots and evidence changes
+remain deferred. Permission probes are exploratory evidence, not transport
+qualification or release approval.

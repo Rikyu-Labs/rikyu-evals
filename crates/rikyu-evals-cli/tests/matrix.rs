@@ -74,6 +74,7 @@ fn call(tool: &str) -> Result<Turn> {
 }
 fn config(temp: &std::path::Path) -> RunConfig {
     RunConfig {
+        principal: None,
         state_mode: Default::default(),
         run_id: "matrix".into(),
         directory: temp.join("output"),
@@ -783,4 +784,47 @@ async fn answer_rules_api_forbidden_and_required_controls_replay() {
             assert_eq!(report.exit_code(), 1);
         }
     }
+}
+
+#[tokio::test]
+async fn api_principal_is_recorded_before_scoring_and_release_refuses_it() {
+    use rikyu_evals_core::{Outcome, load_trace, score, scorer::StateEvidence};
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = config(temp.path());
+    config.principal = Some("viewer".into());
+    let mut case = case("no-tool");
+    case.permissions = Some(serde_json::from_value(json!({"viewer":"allow"})).unwrap());
+    let (provider, _) = provider(true, vec![done(), done()]);
+    let report = run_matrix(&[case.clone()], &[provider], &config)
+        .await
+        .unwrap();
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    for row in &report.rows {
+        assert_eq!(row.principal.as_deref(), Some("viewer"));
+        assert_eq!(row.assessment["principal"], "viewer");
+        let trace = load_trace("API role", &std::fs::read_to_string(&row.trace).unwrap()).unwrap();
+        assert_eq!(trace.principal(), Some("viewer"));
+        assert_eq!(
+            score(
+                &case,
+                row.variant,
+                &trace,
+                &row.trial_id,
+                &StateEvidence::from_trace(&trace, &row.trial_id)
+            )
+            .verdict,
+            Outcome::Pass
+        );
+    }
+    config.release = true;
+    let error = run_matrix(&[case], &[], &config)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("release rejects permission-bearing cases"));
+    let error = run_matrix(&[support::case("no-tool")], &[], &config)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("release does not support principal evidence"));
 }

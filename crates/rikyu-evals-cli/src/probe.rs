@@ -23,6 +23,7 @@ pub struct Config {
     pub directory: PathBuf,
     pub state_mode: StateMode,
     pub allow_write: bool,
+    pub denial_markers: Vec<rikyu_evals_core::principals::DenialMarker>,
 }
 /// Validate the whole matrix before opening even an initialize connection.
 pub fn preflight(cases: &[Case], ontology: &Ontology, allow_write: bool) -> Result<()> {
@@ -187,7 +188,9 @@ pub async fn run(
                     let reply = match arguments(step, &bindings) {
                         Ok(args) => {
                             report.requests += 1;
-                            session.permission_call(&step.tool, args).await
+                            session
+                                .permission_call(&step.tool, args, &config.denial_markers)
+                                .await
                         }
                         Err(error) => Err(error),
                     };

@@ -252,6 +252,7 @@ fn ac_01_4_nc_62_unqualified_cached_and_current_evidence_never_satisfy_release()
         .slots
         .iter()
         .map(|slot| Evidence {
+            principal: None,
             slot_id: slot.id.clone(),
             batch_id: "complete".into(),
             recorded_at: 100,
@@ -320,6 +321,7 @@ fn ac_01_4_nc_62_status_changes_digest_and_expires_cached_evidence() {
         keys: keys.clone(),
     };
     let evidence = Evidence {
+        principal: None,
         slot_id: inventory.slots[0].id.clone(),
         batch_id: "test".into(),
         recorded_at: 100,

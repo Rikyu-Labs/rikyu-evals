@@ -37,6 +37,7 @@ impl ClientIsolation {
 }
 
 pub struct HeadlessConfig {
+    pub principal: Option<String>,
     pub state_mode: crate::runner::StateMode,
     pub client_isolation: ClientIsolation,
     pub binary: PathBuf,
@@ -85,6 +86,9 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
     )?;
     let mut report = Report::new(config.run_id.clone(), plan, false);
     report.set_state_mode(config.state_mode);
+    if config.principal.is_some() {
+        report.schema_version = "1.2".into();
+    }
     if let Some(server) = &config.http {
         report.trust = server.trust.record.clone();
     }
@@ -112,12 +116,13 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                     "{}/{}/{variant}/claude-code-headless/{k}",
                     run_id, case.intent
                 );
-                let recorder = Recorder::create_with_state_mode(
+                let recorder = Recorder::create_with_principal(
                     &directory.join("traces"),
                     &run_id,
                     &config.permission_mode,
                     false,
                     config.state_mode.into(),
+                    config.principal.as_deref(),
                 )?;
                 recorder.set_client_isolation(config.client_isolation.as_str())?;
                 let path = recorder.path();
@@ -325,7 +330,7 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                     &state,
                 );
                 report.rows.push(Row {
-                    principal: None,
+                    principal: config.principal.clone(),
                     intent: case.intent.clone(),
                     variant,
                     trial: k,

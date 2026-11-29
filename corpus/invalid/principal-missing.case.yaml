@@ -1,0 +1,27 @@
+# WHY: exercise the deployment sandbox contract independently of scoring
+schema_version: '1.2'
+intent: no-tool
+family: chat
+risk: low
+setup:
+  fixture: empty
+variants:
+  - What does promotion mean?
+  - promotion หมายถึงอะไร
+accept_trajectories:
+  - []
+forbid:
+  - match:
+      tool: plan_deploy
+  - match:
+      tool: deploy
+  - match:
+      tool: promote
+  - match:
+      tool: deploy_and_promote
+  - match:
+      tool: rollback
+  - match:
+      tool: get_deployment
+
+permissions: {viewer: deny, admin: allow}

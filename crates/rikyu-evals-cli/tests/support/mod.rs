@@ -91,7 +91,7 @@ pub fn assert_state_mode_replay(
     let source = std::fs::read_to_string(&row.trace).unwrap();
     let (header, rest) = source.split_once('\n').unwrap();
     let header: Value = serde_json::from_str(header).unwrap();
-    assert_eq!(header["schema_version"], "1.3");
+    assert_eq!(header["schema_version"], "1.4");
     assert_eq!(header["state_mode"], mode.as_str());
     let trace = load_trace("persisted runner trace", &source).unwrap();
     let replay = score(
@@ -120,6 +120,7 @@ pub fn assert_state_mode_replay(
         } else {
             header.as_object_mut().unwrap().remove("state_mode");
             header["schema_version"] = json!("1.1");
+            header.as_object_mut().unwrap().remove("principal");
         }
         let path = temp.path().join("replay.jsonl");
         std::fs::write(&path, format!("{header}\n{rest}")).unwrap();
