@@ -1,13 +1,63 @@
 <!-- WHY: give users reproducible entry points and explicit limits. -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <img alt="rikyu/evals" src="docs/assets/logo-light.png" width="360">
+  </picture>
+</p>
+
+<p align="center"><strong>Does the model call the right tool?</strong><br>
+Evals for MCP servers: per model, per client, per release.</p>
+
+<p align="center">
+  <a href="https://evals.rikyulabs.com">Website</a> ·
+  <a href="LICENSE">MIT license</a> ·
+  <a href="https://github.com/Rikyu-Labs/rikyu-evals/issues">Report a finding</a>
+</p>
+
+<p align="center"><a href="https://evals.rikyulabs.com"><img alt="Landing page at evals.rikyulabs.com" src="docs/assets/screenshot-hero.png" width="860"></a></p>
+
 # rikyu-evals
 
 The toolkit evaluates whether models and MCP clients call the intended tools.
 It checks accepted trajectories, forbidden actions, and recorded state against cases.
 It produces evidence and per-model/client verdicts for release decisions.
 
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.png">
+  <img alt="Four steps: write the case, point it at your server, run models and clients, read the verdict. The case goes to a model or client, a recorder sits between it and your MCP server and writes every call and result, and the trace feeds a verdict grid of PASS, FAIL or INVALID per case and model" src="docs/assets/how-it-works-light.png" width="860">
+</picture>
+
+## A case, and the run
+
+A case is a YAML file: the prompt in each language, the tool calls you accept, and the ones you forbid. One command runs it against API models or a headless client. The picture shows an excerpt; the full case is [fixtures/cases/ambiguous.yaml](fixtures/cases/ambiguous.yaml).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/landing-cases-dark.png">
+  <img alt="An excerpt of the case file fixtures/cases/ambiguous.yaml next to the run commands for API models, a headless client and your own server" src="docs/assets/landing-cases-light.png" width="860">
+</picture>
+
+Each cell of the result is PASS, FAIL or INVALID for one case on one model or client. The first matched run (2026-11-14, synthetic deployment sandbox, Thai and English, five trials each):
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/landing-results-dark.png">
+  <img alt="Results table: twelve intent variants, API and client arms, all 5/5 PASS and in agreement" src="docs/assets/landing-results-light.png" width="860">
+</picture>
+
 ## Status and installation
 
-The toolkit is open source under the [MIT license](LICENSE). The installation example below uses v0.1.3. Bring your own model keys (BYO); no model service or credits are included. Published binary packages cover macOS arm64 and Linux x86_64 (static musl). Other platforms require a source build and are not qualified release targets.
+The toolkit is open source under the [MIT license](LICENSE). Prebuilt binaries come with the first public release; until then, build from source (Rust with edition 2024 support):
+
+```text
+git clone https://github.com/Rikyu-Labs/rikyu-evals.git
+cd rikyu-evals
+cargo build --workspace --locked
+./target/debug/rikyu-evals --help
+```
+
+The binary installation example below uses v0.1.3, the last release built before the source opened; it applies once a public release with matching assets is published. Bring your own model keys (BYO); no model service or credits are included. Published binary packages cover macOS arm64 and Linux x86_64 (static musl). Other platforms require a source build and are not qualified release targets.
 
 Release packages target `linux-x86_64` and `macos-arm64` and include `SHA256SUMS`. Build from source if an archive is unavailable. Verify `SHA256SUMS` before use with `shasum -a 256 -c SHA256SUMS` on macOS, or `sha256sum -c SHA256SUMS` on stock Linux images that lack `shasum`.
 
