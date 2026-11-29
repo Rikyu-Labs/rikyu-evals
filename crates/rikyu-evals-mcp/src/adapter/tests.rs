@@ -104,6 +104,16 @@ fn ac_01_2_http_profile_transport_mismatch() {
     assert_eq!(&http.handshake_rule[..4], &stdio.handshake_rule);
 }
 
+fn rpc_error(
+    code: i64,
+    message: &str,
+    data: Value,
+) -> std::result::Result<Value, Option<ErrorData>> {
+    Err(Some(
+        serde_json::from_value(json!({"code": code, "message": message, "data": data})).unwrap(),
+    ))
+}
+
 #[test]
 fn permission_errors_require_confirmed_manifest_denials() {
     use rikyu_evals_core::principals::{DenialMarker, Observation, Permission, assess};
@@ -111,19 +121,18 @@ fn permission_errors_require_confirmed_manifest_denials() {
         code: Some(-32001),
         message_regex: Some("(?i)^permission denied(?:$|:)".into()),
     }];
-    let rpc = |message: &str| Err(Some((-32001, vec![message.to_owned()])));
+    let rpc = |message: &str| rpc_error(-32001, message, Value::Null);
     let tool = |message: &str| {
         Ok(
             json!({"isError":true,"structuredContent":{"code":-32001,"message":message},"content":[{"type":"text","text":message}]}),
         )
     };
-    let denied = |r| matches!(r, Ok(PermissionReply::Denied));
     let observation = |result| match result {
         Ok(PermissionReply::Denied) => Observation::Denied,
         Ok(PermissionReply::Allowed(_)) => Observation::Allowed,
         Err(_) => Observation::Invalid,
     };
-    assert!(denied(permission_response(Some(403), Err(None), &[], &[])));
+    assert!(permission_response(Some(403), Err(None), &[], &[]).is_err());
     for response in [rpc("permission denied"), tool("permission denied")] {
         let observed = observation(permission_response(Some(200), response, &markers, &[]));
         assert_eq!(observed, Observation::Denied);
@@ -151,7 +160,7 @@ fn permission_errors_require_confirmed_manifest_denials() {
         tool("permission denied"),
         rpc("validation failed"),
         tool("validation failed"),
-        Err(Some((-32002, vec!["permission denied".into()]))),
+        rpc_error(-32002, "permission denied", Value::Null),
     ] {
         assert!(permission_response(Some(200), response.clone(), &[], &[]).is_err());
         if response != rpc("permission denied") && response != tool("permission denied") {
@@ -184,12 +193,11 @@ fn permission_errors_require_confirmed_manifest_denials() {
     }
     for (status, response) in [
         (Some(401), tool("permission denied")),
+        (Some(403), rpc("permission denied")),
+        (Some(403), tool("permission denied: expired token")),
         (Some(500), rpc("permission denied")),
         (None, Err(None)),
-        (
-            Some(200),
-            Err(Some((401, vec!["permission denied".into()]))),
-        ),
+        (Some(200), rpc_error(401, "permission denied", Value::Null)),
     ] {
         assert!(permission_response(status, response, &broad, &[]).is_err());
     }
@@ -197,10 +205,7 @@ fn permission_errors_require_confirmed_manifest_denials() {
     assert!(
         permission_response(
             Some(200),
-            Err(Some((
-                -32001,
-                vec!["permission denied".into(), "expired token".into()]
-            ))),
+            rpc_error(-32001, "permission denied", json!("expired token")),
             &markers,
             &[]
         )
@@ -214,7 +219,7 @@ fn permission_errors_require_confirmed_manifest_denials() {
     assert!(
         permission_response(
             Some(200),
-            Err(Some((401, vec!["permission denied".into()]))),
+            rpc_error(401, "permission denied", Value::Null),
             &auth_code,
             &[]
         )
@@ -244,14 +249,11 @@ fn credential_markers_override_denials_across_error_candidates() {
         )
     };
     for response in [
-        Err(Some((
-            -32001,
-            vec!["permission denied".into(), "IDENTITY_STALE".into()],
-        ))),
+        rpc_error(-32001, "permission denied", json!("IDENTITY_STALE")),
         Ok(
             json!({"isError":true,"structuredContent":{"code":-32001,"message":"permission denied"},"content":[{"type":"text","text":"IDENTITY_STALE"}]}),
         ),
-        Err(Some((-32099, vec!["permission denied".into()]))),
+        rpc_error(-32099, "permission denied", Value::Null),
         Ok(
             json!({"isError":true,"structuredContent":{"code":-32099,"message":"permission denied"},"content":[]}),
         ),
@@ -259,7 +261,7 @@ fn credential_markers_override_denials_across_error_candidates() {
         assert!(classify(response).is_err());
     }
     assert!(matches!(
-        classify(Err(Some((-32001, vec!["permission denied".into()])))),
+        classify(rpc_error(-32001, "permission denied", Value::Null)),
         Ok(PermissionReply::Denied)
     ));
 }
@@ -329,5 +331,145 @@ fn credential_markers_in_original_text_blocks_override_denials() {
             rikyu_evals_core::Outcome::Pass
         };
         assert_eq!(assess(Permission::Deny, &[observed]).0, expected_outcome);
+    }
+}
+
+#[test]
+fn permission_error_json_is_walked_before_denial() {
+    use rikyu_evals_core::principals::{Observation, Permission, Principals, assess};
+    let manifest = Principals::load(
+        "schema_version: '1.0'\nprincipals: []\ndenial_markers: [{code: -32001, message_regex: '(?i)^permission denied(?:$|:)'}]\ncredential_markers: [{code: -32001, message_regex: '^IDENTITY_STALE$'}, {message_regex: 'IDENTITY\\nSTALE'}]",
+    ).unwrap();
+    // Start with wire JSON, then use the same rmcp types as permission_call. No pre-extracted strings.
+    let rpc = |wire: &str| Err(Some(serde_json::from_str::<ErrorData>(wire).unwrap()));
+    let tool = |wire: &str| {
+        Ok(serde_json::to_value(serde_json::from_str::<CallToolResult>(wire).unwrap()).unwrap())
+    };
+    for (name, response, expected) in [
+        (
+            "RPC decoded data string",
+            rpc(r#"{"code":-32001,"message":"permission denied","data":"IDENTITY_STALE"}"#),
+            Observation::Invalid,
+        ),
+        (
+            "RPC escaped newline",
+            rpc(r#"{"code":-32001,"message":"permission denied","data":"\nunauthenticated"}"#),
+            Observation::Invalid,
+        ),
+        (
+            "RPC nested data",
+            rpc(
+                r#"{"code":-32001,"message":"permission denied","data":{"detail":{"reason":"token expired"}}}"#,
+            ),
+            Observation::Invalid,
+        ),
+        (
+            "RPC array data",
+            rpc(
+                r#"{"code":-32001,"message":"permission denied","data":[false,17,null,{"detail":["safe","IDENTITY_STALE"]}]}"#,
+            ),
+            Observation::Invalid,
+        ),
+        (
+            "RPC joined leaves",
+            rpc(r#"{"code":-32001,"message":"permission denied","data":["IDENTITY","STALE"]}"#),
+            Observation::Invalid,
+        ),
+        (
+            "tool decoded structured string",
+            tool(
+                r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied","data":"IDENTITY_STALE"},"content":[]}"#,
+            ),
+            Observation::Invalid,
+        ),
+        (
+            "tool escaped newline",
+            tool(
+                r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied","data":"\nunauthenticated"},"content":[]}"#,
+            ),
+            Observation::Invalid,
+        ),
+        (
+            "tool nested structuredContent only",
+            tool(
+                r#"{"isError":true,"structuredContent":{"code":-32001,"detail":{"reason":"token expired"}},"content":[{"type":"text","text":"permission denied"}]}"#,
+            ),
+            Observation::Invalid,
+        ),
+        (
+            "tool array data",
+            tool(
+                r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied","data":[42,null,{"reason":["IDENTITY_STALE"]}]},"content":[]}"#,
+            ),
+            Observation::Invalid,
+        ),
+        (
+            "tool second text block",
+            tool(
+                r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied"},"content":[{"type":"text","text":"permission denied"},{"type":"text","text":"IDENTITY_STALE"}]}"#,
+            ),
+            Observation::Invalid,
+        ),
+        (
+            "tool joined text blocks",
+            tool(
+                r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied"},"content":[{"type":"text","text":"IDENTITY"},{"type":"text","text":"STALE"}]}"#,
+            ),
+            Observation::Invalid,
+        ),
+        (
+            "tool parsed JSON text",
+            tool(
+                r#"{"isError":true,"content":[{"type":"text","text":"{\"code\":-32001,\"message\":\"permission denied\",\"data\":\"IDENTITY_STALE\"}"}]}"#,
+            ),
+            Observation::Invalid,
+        ),
+        (
+            "RPC plain denial",
+            rpc(r#"{"code":-32001,"message":"permission denied"}"#),
+            Observation::Denied,
+        ),
+        (
+            "tool plain denial",
+            tool(
+                r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied"},"content":[]}"#,
+            ),
+            Observation::Denied,
+        ),
+        (
+            "RPC ignores scalar values and keys",
+            rpc(
+                r#"{"code":-32001,"message":"permission denied","data":{"token expired":false,"401":401,"IDENTITY_STALE":null}}"#,
+            ),
+            Observation::Denied,
+        ),
+        (
+            "tool ignores scalar values and keys",
+            tool(
+                r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied","token expired":false,"401":401,"IDENTITY_STALE":null},"content":[]}"#,
+            ),
+            Observation::Denied,
+        ),
+    ] {
+        let observed = match permission_response(
+            Some(200),
+            response,
+            &manifest.denial_markers,
+            &manifest.credential_markers,
+        ) {
+            Ok(PermissionReply::Denied) => Observation::Denied,
+            Ok(PermissionReply::Allowed(_)) => Observation::Allowed,
+            Err(_) => Observation::Invalid,
+        };
+        assert_eq!(observed, expected, "{name}");
+        assert_eq!(
+            assess(Permission::Deny, &[observed]).0,
+            if expected == Observation::Invalid {
+                rikyu_evals_core::Outcome::Invalid
+            } else {
+                rikyu_evals_core::Outcome::Pass
+            },
+            "{name}",
+        );
     }
 }

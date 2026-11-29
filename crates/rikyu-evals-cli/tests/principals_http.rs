@@ -121,7 +121,7 @@ async fn probe_role_grid_controls_auth_and_scrubbing() {
         ("tool-auth", "INVALID", "permission_unavailable"),
         ("transport", "INVALID", "permission_unavailable"),
         ("rpc-deny", "PASS", "pass"),
-        ("http-deny", "PASS", "pass"),
+        ("http-deny", "INVALID", "permission_unavailable"),
         ("rpc-expired", "INVALID", "permission_unavailable"),
         ("rpc-invalid", "INVALID", "permission_unavailable"),
         ("rpc-unknown", "INVALID", "permission_unavailable"),

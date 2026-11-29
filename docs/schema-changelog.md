@@ -152,8 +152,9 @@ incomplete role batches. Legacy unlabelled report bytes are unchanged.
 
 Principal manifest 1.0 adds optional `denial_markers` (integer `code` and/or
 `message_regex`; fields within a marker AND, markers OR). Its conservative default
-is empty: only tool HTTP 403 is Denied. Authentication markers override configured
-MCP/tool denials; HTTP 401, transport failures and unrecognised errors are INVALID.
+is empty: no denial is confirmed without a marker. Authentication markers in any
+decoded string of the complete RPC error/tool result override configured denials;
+HTTP failures (including 401/403), transport failures and unrecognised errors are INVALID.
 Release 1.0 rejects permission-bearing cases and principal evidence/configuration,
 including plans and cached/current rows, until a release contract for roles exists.
 The parity corpus adds a missing-principal INVALID fixture and a 27th reason code;

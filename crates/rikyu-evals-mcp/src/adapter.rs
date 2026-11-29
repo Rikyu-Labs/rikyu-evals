@@ -140,7 +140,7 @@ impl Session {
                 .await?,
         )?)
     }
-    /// Only HTTP 403 or manifest-declared error markers confirm a denial.
+    /// Only manifest-declared error markers, without credential evidence, confirm a denial.
     pub async fn permission_call(
         &self,
         name: &str,
@@ -169,24 +169,11 @@ impl Session {
             .and_then(|s| s.lock().unwrap().post_status);
         let response = match result {
             Ok(Ok(CallToolResponse::Complete(result))) => Ok(serde_json::to_value(result)?),
-            Ok(Err(rmcp::ServiceError::McpError(error))) => Err(Some((
-                error.code.0 as i64,
-                vec![
-                    error.message.to_string(),
-                    error
-                        .data
-                        .as_ref()
-                        .map(Value::to_string)
-                        .unwrap_or_default(),
-                ],
-            ))),
+            Ok(Err(rmcp::ServiceError::McpError(error))) => Err(Some(error)),
             _ => Err(None),
         };
         let reply = permission_response(status, response, markers, credential_markers)?;
-        // A tool HTTP denial may close the transport; successful protocol replies must stay scoped.
-        if status != Some(403) {
-            self.check_scope()?;
-        }
+        self.check_scope()?;
         Ok(reply)
     }
     pub async fn close(self) -> Result<()> {
@@ -412,54 +399,66 @@ impl StdioServer {
     }
 }
 
+/// Preserve decoded leaves and block boundaries so JSON escaping and joining cannot hide markers.
+fn permission_error_strings(value: &Value) -> Vec<String> {
+    fn visit(value: &Value, strings: &mut Vec<String>, texts: &mut Vec<String>) {
+        match value {
+            Value::String(text) => strings.push(text.clone()),
+            Value::Array(values) => {
+                for value in values {
+                    visit(value, strings, texts);
+                }
+            }
+            Value::Object(values) => {
+                if values.get("type").and_then(Value::as_str) == Some("text")
+                    && let Some(text) = values.get("text").and_then(Value::as_str)
+                {
+                    texts.push(text.to_owned());
+                }
+                for value in values.values() {
+                    visit(value, strings, texts);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut strings = Vec::new();
+    let mut texts = Vec::new();
+    visit(value, &mut strings, &mut texts);
+    // Match both individual leaves and combined messages, including the original text transcript.
+    let joined = strings.join("\n");
+    strings.push(joined);
+    strings.push(texts.join("\n"));
+    strings
+}
+
 fn permission_response(
     status: Option<u16>,
-    response: std::result::Result<Value, Option<(i64, Vec<String>)>>,
+    response: std::result::Result<Value, Option<ErrorData>>,
     markers: &[rikyu_evals_core::principals::DenialMarker],
     credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
 ) -> Result<PermissionReply> {
     if status == Some(401) {
         return Err("probe authentication failed (HTTP 401)".into());
     }
-    if status == Some(403) {
-        return Ok(PermissionReply::Denied);
-    }
     if status.is_some_and(|s| !(200..300).contains(&s)) {
         return Err("probe HTTP failure".into());
     }
-    let (code, messages) = match response {
+    let (code, value) = match response {
         Ok(value) if value["isError"] != true => return Ok(PermissionReply::Allowed(value)),
         Ok(value) => {
             let normalized = rikyu_evals_core::normalize_result(&value)?;
             let code = normalized.value.get("code").and_then(Value::as_i64);
-            // Preserve block boundaries for anchored markers, alongside structured and joined text.
-            let mut messages: Vec<String> = value["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|block| block["type"] == "text")
-                .filter_map(|block| block["text"].as_str())
-                .map(str::to_owned)
-                .collect();
-            messages.extend([
-                normalized
-                    .error
-                    .as_ref()
-                    .and_then(|e| e["message"].as_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-                normalized
-                    .value
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-            ]);
-            (code, messages)
+            // Include parsed JSON text as well as the entire original result (never selected fields).
+            (
+                code,
+                serde_json::json!({"result": value, "normalized": normalized.value}),
+            )
         }
-        Err(Some((code, message))) => (Some(code), message),
+        Err(Some(error)) => (Some(error.code.0 as i64), serde_json::to_value(error)?),
         Err(None) => return Err("probe transport or protocol failure".into()),
     };
+    let messages = permission_error_strings(&value);
     if messages.iter().any(|message| {
         rikyu_evals_core::principals::authentication_error(credential_markers, code, message)
     }) {

@@ -66,11 +66,11 @@ Denial recognition requires confirmed permission evidence:
 | Observation | Meaning |
 |---|---|
 | Successful `tools/call` result without `isError: true` | Allowed |
-| HTTP 403 responding to the tool POST, or an MCP/tool error matching a manifest denial marker | Denied |
-| HTTP 401, default or manifest credential markers, unrecognised MCP/tool errors, initialization failure (including initialization HTTP 403), timeout, malformed protocol response, or lost transport | INVALID |
+| An MCP/tool error matching a manifest denial marker, with no credential marker anywhere in the error/result | Denied |
+| HTTP failures (including 401 and 403), default or manifest credential markers, unrecognised MCP/tool errors, initialization failure, timeout, malformed protocol response, or lost transport | INVALID |
 
-The conservative default is an empty `denial_markers` list: **only tool HTTP 403**
-confirms denial. Neither `isError: true` nor an RPC error alone proves permission
+The conservative default is an empty `denial_markers` list: **no error confirms
+denial without a marker**. Neither `isError: true` nor an RPC error alone proves permission
 enforcement. Declare only your server's documented permission-specific errors:
 
 ```yaml
@@ -83,10 +83,12 @@ denial_markers:
 Markers are alternatives (OR). Within one marker, all supplied fields must match
 (AND); supply `code`, `message_regex`, or both. Codes are integers and regexes use
 Rust `regex` syntax; invalid/empty expressions and empty markers fail manifest
-validation before connecting. RPC codes/messages come from the error object
-(with error data available as a separate message candidate). Tool codes come from top-level
-`code` in `structuredContent`, or in JSON text content; message matching uses text
-content and the structured value's top-level `message` as separate candidates.
+validation before connecting. RPC codes come from the error object. Tool codes come from top-level
+`code` in `structuredContent`, or in JSON text content. A shared recursive collector
+walks the entire error/result, including nested objects, arrays, `structuredContent`
+and every content block. Each decoded string value, their newline-joined text,
+and the joined text blocks are separate candidates; keys and non-string scalars
+are ignored. Parsed JSON text content also passes through the collector.
 Credential checks inspect all candidates before any can confirm denial. Markers apply only to
 RPC errors or `isError: true` tool results, never successful tool payloads.
 

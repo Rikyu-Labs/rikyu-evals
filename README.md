@@ -56,7 +56,7 @@ Assistant role matrices require explicit `--principal-matrix`; the default uses 
 principal. Existing runs without principals keep their report format and behavior.
 See [principals and permission probes](docs/principals.md) and the
 [two-role synthetic example](examples/principals/README.md).
-Denial defaults to tool HTTP 403; manifest error markers can opt into confirmed MCP denials.
+Denial requires a manifest error marker without credential evidence; HTTP failures remain INVALID.
 Trace 1.4 preserves principal identity for offline scoring and S0. Release rejects
 permission cases and principal evidence until a release contract for roles exists.
 
