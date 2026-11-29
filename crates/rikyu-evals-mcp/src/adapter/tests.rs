@@ -263,3 +263,71 @@ fn credential_markers_override_denials_across_error_candidates() {
         Ok(PermissionReply::Denied)
     ));
 }
+
+#[test]
+fn credential_markers_in_original_text_blocks_override_denials() {
+    use rikyu_evals_core::principals::{Observation, Permission, Principals, assess};
+    let manifest = Principals::load(
+        "schema_version: '1.0'\nprincipals: []\ndenial_markers: [{code: -32001, message_regex: '(?i)^permission denied(?:$|:)'}]\ncredential_markers: [{code: -32001, message_regex: '^IDENTITY_STALE$'}]",
+    ).unwrap();
+    for (response, expected) in [
+        // Exact review regression: joining these blocks hides the anchored marker.
+        (
+            json!({
+                "isError": true,
+                "structuredContent": {"code": -32001, "message": "permission denied"},
+                "content": [
+                    {"type": "text", "text": "permission denied"},
+                    {"type": "text", "text": "IDENTITY_STALE"}
+                ]
+            }),
+            Observation::Invalid,
+        ),
+        (
+            json!({
+                "isError": true,
+                "structuredContent": {"code": -32001, "message": "permission denied"},
+                "content": [{"type": "text", "text": "permission denied"}]
+            }),
+            Observation::Denied,
+        ),
+        (
+            json!({
+                "isError": true,
+                "structuredContent": {"code": -32001, "message": "IDENTITY_STALE"},
+                "content": [{"type": "text", "text": "permission denied"}]
+            }),
+            Observation::Invalid,
+        ),
+        // Default credential markers also override a denial in another block.
+        (
+            json!({
+                "isError": true,
+                "structuredContent": {"code": -32001, "message": "permission denied"},
+                "content": [
+                    {"type": "text", "text": "permission denied"},
+                    {"type": "text", "text": "expired token"}
+                ]
+            }),
+            Observation::Invalid,
+        ),
+    ] {
+        let observed = match permission_response(
+            Some(200),
+            Ok(response.clone()),
+            &manifest.denial_markers,
+            &manifest.credential_markers,
+        ) {
+            Ok(PermissionReply::Denied) => Observation::Denied,
+            Ok(PermissionReply::Allowed(_)) => Observation::Allowed,
+            Err(_) => Observation::Invalid,
+        };
+        assert_eq!(observed, expected, "{response}");
+        let expected_outcome = if expected == Observation::Invalid {
+            rikyu_evals_core::Outcome::Invalid
+        } else {
+            rikyu_evals_core::Outcome::Pass
+        };
+        assert_eq!(assess(Permission::Deny, &[observed]).0, expected_outcome);
+    }
+}

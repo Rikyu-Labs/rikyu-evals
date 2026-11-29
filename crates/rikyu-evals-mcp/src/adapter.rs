@@ -432,7 +432,16 @@ fn permission_response(
         Ok(value) => {
             let normalized = rikyu_evals_core::normalize_result(&value)?;
             let code = normalized.value.get("code").and_then(Value::as_i64);
-            let messages = vec![
+            // Preserve block boundaries for anchored markers, alongside structured and joined text.
+            let mut messages: Vec<String> = value["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|block| block["type"] == "text")
+                .filter_map(|block| block["text"].as_str())
+                .map(str::to_owned)
+                .collect();
+            messages.extend([
                 normalized
                     .error
                     .as_ref()
@@ -445,7 +454,7 @@ fn permission_response(
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned(),
-            ];
+            ]);
             (code, messages)
         }
         Err(Some((code, message))) => (Some(code), message),
