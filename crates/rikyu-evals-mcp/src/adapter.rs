@@ -399,36 +399,49 @@ impl StdioServer {
     }
 }
 
-/// Preserve decoded leaves and block boundaries so JSON escaping and joining cannot hide markers.
+// Bounds apply to JSON embedded in strings, not traversal of the original response.
+const PERMISSION_JSON_DECODE_DEPTH: usize = 4;
+const PERMISSION_JSON_MAX_BYTES: usize = 64 * 1024;
+
+/// Candidates come only from the original response: every string and its lines,
+/// recursively decoded JSON strings, and the exact original content-block transcript.
+/// Never join harvested leaves or visit the normalized value as another source.
 fn permission_error_strings(value: &Value) -> Vec<String> {
-    fn visit(value: &Value, strings: &mut Vec<String>, texts: &mut Vec<String>) {
+    fn visit(value: &Value, decode_depth: usize, strings: &mut Vec<String>) {
         match value {
-            Value::String(text) => strings.push(text.clone()),
+            Value::String(text) => {
+                strings.push(text.clone());
+                strings.extend(text.lines().map(str::to_owned));
+                if decode_depth < PERMISSION_JSON_DECODE_DEPTH
+                    && text.len() <= PERMISSION_JSON_MAX_BYTES
+                    && let Ok(decoded) = serde_json::from_str::<Value>(text)
+                {
+                    visit(&decoded, decode_depth + 1, strings);
+                }
+            }
             Value::Array(values) => {
                 for value in values {
-                    visit(value, strings, texts);
+                    visit(value, decode_depth, strings);
                 }
             }
             Value::Object(values) => {
-                if values.get("type").and_then(Value::as_str) == Some("text")
-                    && let Some(text) = values.get("text").and_then(Value::as_str)
-                {
-                    texts.push(text.to_owned());
-                }
                 for value in values.values() {
-                    visit(value, strings, texts);
+                    visit(value, decode_depth, strings);
                 }
             }
             _ => {}
         }
     }
     let mut strings = Vec::new();
-    let mut texts = Vec::new();
-    visit(value, &mut strings, &mut texts);
-    // Match both individual leaves and combined messages, including the original text transcript.
-    let joined = strings.join("\n");
-    strings.push(joined);
-    strings.push(texts.join("\n"));
+    visit(value, 0, &mut strings);
+    if let Some(content) = value.get("content").and_then(Value::as_array) {
+        let texts: Vec<_> = content
+            .iter()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect();
+        strings.push(texts.join("\n"));
+    }
     strings
 }
 
@@ -447,13 +460,11 @@ fn permission_response(
     let (code, value) = match response {
         Ok(value) if value["isError"] != true => return Ok(PermissionReply::Allowed(value)),
         Ok(value) => {
+            // Normalization validates the tool result and selects its code only.
+            // It must not contribute additional message candidates.
             let normalized = rikyu_evals_core::normalize_result(&value)?;
             let code = normalized.value.get("code").and_then(Value::as_i64);
-            // Include parsed JSON text as well as the entire original result (never selected fields).
-            (
-                code,
-                serde_json::json!({"result": value, "normalized": normalized.value}),
-            )
+            (code, value)
         }
         Err(Some(error)) => (Some(error.code.0 as i64), serde_json::to_value(error)?),
         Err(None) => return Err("probe transport or protocol failure".into()),

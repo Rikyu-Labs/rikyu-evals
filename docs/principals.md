@@ -84,22 +84,48 @@ Markers are alternatives (OR). Within one marker, all supplied fields must match
 (AND); supply `code`, `message_regex`, or both. Codes are integers and regexes use
 Rust `regex` syntax; invalid/empty expressions and empty markers fail manifest
 validation before connecting. RPC codes come from the error object. Tool codes come from top-level
-`code` in `structuredContent`, or in JSON text content. A shared recursive collector
-walks the entire error/result, including nested objects, arrays, `structuredContent`
-and every content block. Each decoded string value, their newline-joined text,
-and the joined text blocks are separate candidates; keys and non-string scalars
-are ignored. Parsed JSON text content also passes through the collector.
-Credential checks inspect all candidates before any can confirm denial. Markers apply only to
+`code` in `structuredContent`, or in JSON text content. Normalization validates the
+tool result and selects its code, but **the normalized value is not a separate
+source of message candidates**.
+
+One shared collector builds the candidate set from the **original raw response**
+(the original RPC error object or tool result):
+
+1. Recursively walk every object and array. Every decoded JSON string value is a
+   candidate, including strings in metadata, `structuredContent` and all content
+   blocks. Object keys and non-string scalars are ignored.
+2. If any string parses as JSON, decode it and recursively walk that value too.
+   Allow at most **4 successive embedded-JSON decodes** per path and parse strings
+   of at most **64 KiB (65,536 UTF-8 bytes)**. Ordinary object/array traversal does
+   not consume that depth. At either limit, retain the string and its lines as
+   candidates, but do not decode it further.
+3. Split every visited string into lines; each line is also a candidate (Rust
+   `str::lines`: LF/CRLF separators, no trailing empty line). Keep the complete
+   string as well, so anchored whole-string and multiline regexes still work.
+4. Add one exact transcript: the original top-level `content` array's text blocks,
+   in order, joined with `\n`. Preserve each block's text without trimming or
+   decoding. Build this only from that original array, never from recursively
+   harvested nested text. Do not join arbitrary leaves, and do not decode or
+   walk the generated transcript as another source.
+
+Credential checks inspect **all** candidates before any can confirm denial. A
+default or manifest credential marker matching any candidate makes the call
+INVALID, even if a different candidate matches a denial marker. Denied requires
+a matching denial marker and no credential match. Markers apply only to
 RPC errors or `isError: true` tool results, never successful tool payloads.
+**HTTP 403 alone is INVALID**, as are all other non-2xx HTTP failures; it cannot
+confirm denial, even when a denial marker is configured.
 
 Credential/authentication signals take precedence over configured MCP/tool denials.
-The default detector matches code 401 and case-insensitive word-boundary terms:
-`token`/`tokens`, `bearer`, `credential`/`credentials`, words starting with `authenticat`,
+The default detector matches code 401 and case-insensitive substring-style terms:
+`token`/`tokens`, `bearer`, `credential`/`credentials`, `authenticat`,
 `unauthenticated`, `unauthorized`/`unauthorised`, `expired`, `invalid key`, `api key`,
 `session expired`, `login required`, and HTTP 401 text. It also recognises
 expired/invalid/missing/revoked credentials, tokens, sessions, JWT, API keys or
 authentication markers, including underscore/hyphen separators and phrases such as
-`invalid_token` and `token has expired`.
+`invalid_token` and `token has expired`. There are no word-boundary restrictions:
+`tokenize`, `credentialing`, `reauthenticate` and `1401` also match. These
+conservative defaults cannot be narrowed by the manifest.
 
 Add server-specific signals with optional `credential_markers`; these extend the
 default detector and cannot disable it. They use the same code/regex format,

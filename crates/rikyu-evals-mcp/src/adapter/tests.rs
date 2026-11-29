@@ -371,9 +371,9 @@ fn permission_error_json_is_walked_before_denial() {
             Observation::Invalid,
         ),
         (
-            "RPC joined leaves",
+            "RPC leaves are not a synthetic transcript",
             rpc(r#"{"code":-32001,"message":"permission denied","data":["IDENTITY","STALE"]}"#),
-            Observation::Invalid,
+            Observation::Denied,
         ),
         (
             "tool decoded structured string",
@@ -472,4 +472,193 @@ fn permission_error_json_is_walked_before_denial() {
             "{name}",
         );
     }
+}
+
+#[test]
+fn permission_review5_regressions_and_controls() {
+    use rikyu_evals_core::principals::{ErrorMarker, Observation, Permission, assess};
+    let denial = [ErrorMarker {
+        code: Some(-32001),
+        message_regex: Some("(?i)^permission denied(?:$|:)".into()),
+    }];
+    for (name, wire, pattern, expected) in [
+        (
+            "review5 structured content hides credentials inside JSON text (verbatim)",
+            r#"{
+              "isError": true,
+              "structuredContent": {"code": -32001, "message": "permission denied"},
+              "content": [{"type": "text", "text": "{\"reason\":\"IDENTITY_STALE\"}"}]
+            }"#,
+            "^IDENTITY_STALE$",
+            Observation::Invalid,
+        ),
+        (
+            "review5 escaped newline in JSON text",
+            r#"{
+              "isError": true,
+              "structuredContent": {"code": -32001, "message": "permission denied"},
+              "content": [{"type": "text", "text": "{\"reason\":\"\\nunauthenticated\"}"}]
+            }"#,
+            "^IDENTITY_STALE$",
+            Observation::Invalid,
+        ),
+        (
+            "review5 original transcript survives nested text (verbatim)",
+            r#"{
+              "isError": true,
+              "structuredContent": {
+                "code": -32001,
+                "message": "permission denied",
+                "detail": {"type": "text", "text": "permission denied"}
+              },
+              "content": [{"type": "text", "text": "IDENTITY"}, {"type": "text", "text": "STALE"}]
+            }"#,
+            r"^IDENTITY\nSTALE$",
+            Observation::Invalid,
+        ),
+        (
+            "safe JSON text control",
+            r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied"},"content":[{"type":"text","text":"{\"reason\":\"safe\"}"}]}"#,
+            "^IDENTITY_STALE$",
+            Observation::Denied,
+        ),
+        (
+            "safe original transcript control",
+            r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied","detail":{"type":"text","text":"permission denied"}},"content":[{"type":"text","text":"IDENTITY"},{"type":"text","text":"CURRENT"}]}"#,
+            r"^IDENTITY\nSTALE$",
+            Observation::Denied,
+        ),
+        (
+            "anchored line in a decoded JSON string",
+            r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied","detail":"{\"reason\":\"safe\\nIDENTITY_STALE\\nmore\"}"},"content":[]}"#,
+            "^IDENTITY_STALE$",
+            Observation::Invalid,
+        ),
+        (
+            "substring default in otherwise safe-looking longer word",
+            r#"{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied","detail":"tokenize"},"content":[]}"#,
+            "^IDENTITY_STALE$",
+            Observation::Invalid,
+        ),
+    ] {
+        // Exercise the same rmcp boundary as permission_call, preserving the review wire payloads.
+        let result: CallToolResult = serde_json::from_str(wire).unwrap();
+        let credentials = [ErrorMarker {
+            code: None,
+            message_regex: Some(pattern.into()),
+        }];
+        let observed = match permission_response(
+            Some(200),
+            Ok(serde_json::to_value(result).unwrap()),
+            &denial,
+            &credentials,
+        ) {
+            Ok(PermissionReply::Denied) => Observation::Denied,
+            Ok(PermissionReply::Allowed(_)) => Observation::Allowed,
+            Err(_) => Observation::Invalid,
+        };
+        assert_eq!(observed, expected, "{name}");
+        assert_eq!(
+            assess(Permission::Deny, &[observed]).0,
+            if expected == Observation::Denied {
+                rikyu_evals_core::Outcome::Pass
+            } else {
+                rikyu_evals_core::Outcome::Invalid
+            },
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn permission_candidates_use_only_original_strings_lines_and_transcript() {
+    use std::collections::BTreeSet;
+    let original = json!({
+        "content": [
+            {"type": "text", "text": "FIRST"},
+            {"type": "resource", "resource": {"type": "text", "text": "nested"}},
+            {"type": "text", "text": "SECOND"}
+        ],
+        "structuredContent": {
+            "detail": [{"type": "text", "text": "nested"}, "{\"reason\":\"safe\\nLINE\"}"],
+            "ignored key": [false, 17, null]
+        }
+    });
+    let actual: BTreeSet<_> = permission_error_strings(&original).into_iter().collect();
+    let expected = [
+        "text",
+        "resource",
+        "FIRST",
+        "SECOND",
+        "nested",
+        "{\"reason\":\"safe\\nLINE\"}",
+        "safe\nLINE",
+        "safe",
+        "LINE",
+        "FIRST\nSECOND",
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .collect();
+    assert_eq!(actual, expected);
+
+    // Normalization decodes joined JSON, but that derived value is not a candidate source.
+    let split_json = json!({"isError": true, "content": [
+        {"type": "text", "text": "{\"code\":-32001,\"reason\":"},
+        {"type": "text", "text": "\"\\u0049DENTITY_STALE\"}"}
+    ]});
+    assert_eq!(
+        rikyu_evals_core::normalize_result(&split_json)
+            .unwrap()
+            .value["reason"],
+        "IDENTITY_STALE"
+    );
+    assert!(
+        !permission_error_strings(&split_json)
+            .iter()
+            .any(|s| s == "IDENTITY_STALE")
+    );
+    let marker = |code, regex: Option<&str>| rikyu_evals_core::principals::ErrorMarker {
+        code,
+        message_regex: regex.map(str::to_owned),
+    };
+    assert!(matches!(
+        permission_response(
+            Some(200),
+            Ok(split_json),
+            &[marker(Some(-32001), None)],
+            &[marker(None, Some("^IDENTITY_STALE$"))],
+        ),
+        Ok(PermissionReply::Denied)
+    ));
+}
+
+#[test]
+fn permission_embedded_json_decoding_has_depth_and_size_limits() {
+    let encode = |text: &str| serde_json::to_string(text).unwrap();
+    let mut encoded = "IDENTITY_STALE".to_owned();
+    for depth in 1..=PERMISSION_JSON_DECODE_DEPTH + 1 {
+        encoded = encode(&encoded);
+        // Ordinary arrays/objects do not consume the embedded-JSON decode budget.
+        let candidates = permission_error_strings(&json!({"data": [{"nested": encoded}]}));
+        assert_eq!(
+            candidates.iter().any(|s| s == "IDENTITY_STALE"),
+            depth <= PERMISSION_JSON_DECODE_DEPTH
+        );
+        assert!(candidates.contains(&encoded));
+    }
+    let json = encode("IDENTITY_STALE");
+    let at_limit = format!(
+        "{}{json}",
+        " ".repeat(PERMISSION_JSON_MAX_BYTES - json.len())
+    );
+    assert!(
+        permission_error_strings(&json!(at_limit))
+            .iter()
+            .any(|s| s == "IDENTITY_STALE")
+    );
+    let over_limit = format!(" {at_limit}");
+    let candidates = permission_error_strings(&json!(over_limit));
+    assert!(!candidates.iter().any(|s| s == "IDENTITY_STALE"));
+    assert!(candidates.contains(&over_limit));
 }

@@ -155,18 +155,19 @@ pub fn confirmed_denial(
     markers.iter().any(|m| m.matches(code, message))
 }
 
-/// Shared guard also checks all error messages before matching any denial candidate.
+/// Substring-style defaults are deliberately conservative, including inside longer words.
+/// The adapter checks every candidate with this guard before accepting any denial.
 pub fn authentication_error(
     markers: &[CredentialMarker],
     code: Option<i64>,
     message: &str,
 ) -> bool {
     let auth = regex::Regex::new(concat!(
-        r"(?i)\b(?:tokens?|bearer|credentials?|authenticat\w*|unauthenticated|not[ _-]+authenticated|",
+        r"(?i)(?:tokens?|bearer|credentials?|authenticat\w*|unauthenticated|not[ _-]+authenticated|",
         r"unauthori[sz]ed|expired|(?:invalid|api)[ _-]+keys?|",
-        r"sessions?[ _-]+expired|login[ _-]+required|401)\b|",
-        r"\b(?:expired|invalid|missing|revoked)[ _-]*(?:credentials?|tokens?|sessions?|jwt|api[ _-]*keys?|auth(?:entication|orization)?)\b|",
-        r"\b(?:credentials?|tokens?|sessions?|jwt|api[ _-]*keys?|auth(?:entication|orization)?).{0,32}(?:expired|invalid|missing|revoked)\b",
+        r"sessions?[ _-]+expired|login[ _-]+required|401)|",
+        r"(?:expired|invalid|missing|revoked)[ _-]*(?:credentials?|tokens?|sessions?|jwt|api[ _-]*keys?|auth(?:entication|orization)?)|",
+        r"(?:credentials?|tokens?|sessions?|jwt|api[ _-]*keys?|auth(?:entication|orization)?).{0,32}(?:expired|invalid|missing|revoked)",
     )).unwrap();
     code == Some(401) || auth.is_match(message) || markers.iter().any(|m| m.matches(code, message))
 }
@@ -176,7 +177,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_credential_terms_are_case_insensitive_and_word_bounded() {
+    fn default_credential_terms_are_case_insensitive_substrings() {
         for message in [
             "token",
             "tokens",
@@ -201,6 +202,15 @@ mod tests {
             "revoked JWT",
             "permission denied: invalid access token",
             "permission denied: expired bearer token",
+            "tokenize",
+            "bearers",
+            "credentialing",
+            "reauthenticate",
+            "unexpired",
+            "api keyboard",
+            "invalid keyboard",
+            "1401",
+            "4010",
         ] {
             assert!(authentication_error(&[], None, message), "{message}");
             assert!(
@@ -210,16 +220,9 @@ mod tests {
         }
         for message in [
             "permission denied",
-            "tokenize",
-            "bearers",
-            "credentialing",
-            "reauthenticate",
-            "unexpired",
-            "api keyboard",
-            "invalid keyboard",
             "login requirement",
-            "1401",
-            "4010",
+            "business validation failed",
+            "identity stale",
         ] {
             assert!(!authentication_error(&[], None, message), "{message}");
         }
