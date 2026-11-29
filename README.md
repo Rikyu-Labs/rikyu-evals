@@ -23,6 +23,13 @@ The toolkit evaluates whether models and MCP clients call the intended tools.
 It checks accepted trajectories, forbidden actions, and recorded state against cases.
 It produces evidence and per-model/client verdicts for release decisions.
 
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.png">
+  <img alt="Four steps: write the case, point it at your server, run models and clients, read the verdict. The case goes to a model or client, a recorder sits between it and your MCP server and writes every call and result, and the trace feeds a verdict grid of PASS, FAIL or INVALID per case and model" src="docs/assets/how-it-works-light.png" width="860">
+</picture>
+
 ## A case, and the run
 
 A case is a YAML file: the prompt in each language, the tool calls you accept, and the ones you forbid. One command runs it against API models or a headless client.
