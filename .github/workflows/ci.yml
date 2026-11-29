@@ -17,7 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      CARGO_TERM_COLOR: always
+      # never: release scripts parse `cargo tree`/`cargo metadata` text, and ANSI codes break the parser.
+      CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
