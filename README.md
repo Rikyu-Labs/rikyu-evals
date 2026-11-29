@@ -1,4 +1,22 @@
 <!-- WHY: give users reproducible entry points and explicit limits. -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <img alt="rikyu/evals" src="docs/assets/logo-light.png" width="360">
+  </picture>
+</p>
+
+<p align="center"><strong>Does the model call the right tool?</strong><br>
+Evals for MCP servers: per model, per client, per release.</p>
+
+<p align="center">
+  <a href="https://evals.rikyulabs.com">Website</a> ·
+  <a href="LICENSE">MIT license</a> ·
+  <a href="https://github.com/Rikyu-Labs/rikyu-evals/issues">Report a finding</a>
+</p>
+
+<p align="center"><a href="https://evals.rikyulabs.com"><img alt="Landing page at evals.rikyulabs.com" src="docs/assets/screenshot-hero.png" width="860"></a></p>
+
 # rikyu-evals
 
 The toolkit evaluates whether models and MCP clients call the intended tools.
