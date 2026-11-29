@@ -1315,6 +1315,8 @@ dependencies = [
  "reqwest 0.12.28",
  "rikyu-evals-core",
  "rikyu-evals-mcp",
+ "rmcp",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",

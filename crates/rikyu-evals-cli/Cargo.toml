@@ -11,6 +11,7 @@ name = "rikyu-evals"
 path = "src/main.rs"
 
 [dependencies]
+rmcp = { version = "=3.9.0", features = ["server", "transport-io"] }
 rikyu-evals-core = { path = "../rikyu-evals-core" }
 rikyu-evals-mcp = { path = "../rikyu-evals-mcp" }
 tokio = { version = "1", features = ["full"] }
@@ -21,6 +22,9 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 async-trait = "0.1"
 sha2 = "=0.10.9"
 tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
