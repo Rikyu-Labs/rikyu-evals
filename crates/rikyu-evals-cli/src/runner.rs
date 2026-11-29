@@ -18,7 +18,49 @@ use rikyu_evals_mcp::{
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Instant};
 
+/// State control is explicit; reset retains the legacy execution and report contract.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    clap::ValueEnum,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StateMode {
+    #[default]
+    Reset,
+    Observe,
+    None,
+}
+impl StateMode {
+    pub fn is_reset(&self) -> bool {
+        *self == Self::Reset
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Reset => "reset",
+            Self::Observe => "observe",
+            Self::None => "none",
+        }
+    }
+}
+impl From<StateMode> for rikyu_evals_core::trace::StateMode {
+    fn from(mode: StateMode) -> Self {
+        match mode {
+            StateMode::Reset => Self::Reset,
+            StateMode::Observe => Self::Observe,
+            StateMode::None => Self::None,
+        }
+    }
+}
+
 pub struct RunConfig {
+    pub state_mode: StateMode,
     pub run_id: String,
     pub directory: PathBuf,
     pub server: StdioServer,
@@ -42,11 +84,13 @@ pub async fn run_matrix(
         config.max_turns,
     )?;
     let mut report = Report::new(config.run_id.clone(), plan, config.release);
-    let recorder = Recorder::create(
+    report.set_state_mode(config.state_mode);
+    let recorder = Recorder::create_with_state_mode(
         &config.directory.join("traces"),
         &config.run_id,
         "api-explicit-tools",
         false,
+        config.state_mode.into(),
     )?;
     let mut budget = Budget::new(config.max_calls);
     let mut converted: Vec<Option<Value>> = vec![None; providers.len()];
@@ -100,6 +144,8 @@ pub async fn run_matrix(
                     let trace = recorder.trace()?;
                     let state = StateEvidence::from_trace(&trace, &trial);
                     let assessment = score(case, variant, &trace, &trial, &state);
+                    let mut assessment_json = serde_json::to_value(&assessment)?;
+                    record_state_availability(&mut assessment_json, config.state_mode, &state);
                     report.rows.push(Row {
                         intent: case.intent.clone(),
                         variant,
@@ -113,7 +159,7 @@ pub async fn run_matrix(
                             .unwrap()
                             .into(),
                         forbid_hits: assessment.forbid_hits,
-                        assessment: serde_json::to_value(assessment)?,
+                        assessment: assessment_json,
                         requests: json!(budget.attempted - requests_before),
                         usage,
                         latency_ms: start.elapsed().as_millis(),
@@ -184,15 +230,26 @@ async fn execute(
     }
     let state = session.state_adapter();
     let fixture = case.setup.as_ref().map_or("empty", |s| s.fixture.as_str());
-    state.reset(fixture).await.map_err(|_| "reset failed")?;
-    let (before, cursor) = state.snapshot().await.map_err(|_| "reset failed")?;
-    recorder.append(RecordKind::StateSnapshot {
-        trial_id: trial.into(),
-        phase: Phase::Before,
-        snapshot: before,
-        event_cursor: Some(cursor),
-        failure: None,
-    })?;
+    let before = match config.state_mode {
+        StateMode::Reset => {
+            state.reset(fixture).await.map_err(|_| "reset failed")?;
+            Some(state.snapshot().await.map_err(|_| "reset failed")?)
+        }
+        StateMode::Observe => state.snapshot().await.ok(),
+        StateMode::None => None,
+    };
+    let cursor = before.as_ref().map(|(_, cursor)| *cursor);
+    if let Some((before, cursor)) = before {
+        recorder.append(RecordKind::StateSnapshot {
+            trial_id: trial.into(),
+            phase: Phase::Before,
+            snapshot: before,
+            event_cursor: Some(cursor),
+            failure: None,
+        })?;
+    }
+    // No snapshot records means unavailable state, not an empty successful state.
+    // The core requires state for final-state assertions and event-based forbids.
     let mut messages = vec![Message::User(case.variants[variant].clone())];
     let mut calls = 0;
     let result = async {
@@ -247,6 +304,43 @@ async fn execute(
         Err::<(), rikyu_evals_mcp::Error>("max turns reached without final text".into())
     }
     .await;
+    if config.state_mode == StateMode::None || cursor.is_none() {
+        return result;
+    }
+    let cursor = cursor.unwrap();
+    if config.state_mode == StateMode::Observe {
+        if let Ok((after, cursor)) = state.snapshot().await {
+            recorder.append(RecordKind::StateSnapshot {
+                trial_id: trial.into(),
+                phase: Phase::After,
+                snapshot: after,
+                event_cursor: Some(cursor),
+                failure: None,
+            })?;
+        }
+        if case.forbid.iter().any(|f| f.r#match.event.is_some()) {
+            match state.events(cursor).await {
+                Ok(events) => {
+                    for event in events {
+                        recorder.append(RecordKind::Event {
+                            trial_id: trial.into(),
+                            event,
+                        })?;
+                    }
+                }
+                Err(_) => {
+                    recorder.append(RecordKind::StateSnapshot {
+                        trial_id: trial.into(),
+                        phase: Phase::After,
+                        snapshot: Default::default(),
+                        event_cursor: None,
+                        failure: Some(rikyu_evals_core::StateFailure::NoStateAdapter),
+                    })?;
+                }
+            }
+        }
+        return result;
+    }
     let settle = state.settle().await;
     // Events remain evidence of forbidden effects even if settling subsequently fails.
     if let Ok(events) = state.events(cursor).await {
@@ -286,4 +380,24 @@ fn add_usage(total: &mut Usage, usage: &Usage) {
     add(&mut total.cached, usage.cached);
     add(&mut total.cache_creation, usage.cache_creation);
     add(&mut total.reasoning, usage.reasoning);
+}
+
+/// Keep optional state observation visible even when a tool-only verdict does not need it.
+pub(crate) fn record_state_availability(
+    assessment: &mut Value,
+    mode: StateMode,
+    state: &StateEvidence,
+) {
+    if mode.is_reset() {
+        return;
+    }
+    let available = state.before.is_some() && state.after.is_some() && state.error.is_none();
+    assessment["state_available"] = json!(available);
+    if !available {
+        assessment["state_unavailable_reason"] = json!(if mode == StateMode::None {
+            "state evidence disabled by --state-mode none"
+        } else {
+            "snapshot or required event feed unavailable under --state-mode observe"
+        });
+    }
 }

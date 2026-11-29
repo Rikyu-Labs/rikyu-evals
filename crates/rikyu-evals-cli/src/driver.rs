@@ -37,6 +37,7 @@ impl ClientIsolation {
 }
 
 pub struct HeadlessConfig {
+    pub state_mode: crate::runner::StateMode,
     pub client_isolation: ClientIsolation,
     pub binary: PathBuf,
     pub sandbox: PathBuf,
@@ -83,6 +84,7 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
         1,
     )?;
     let mut report = Report::new(config.run_id.clone(), plan, false);
+    report.set_state_mode(config.state_mode);
     if let Some(server) = &config.http {
         report.trust = server.trust.record.clone();
     }
@@ -110,20 +112,23 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                     "{}/{}/{variant}/claude-code-headless/{k}",
                     run_id, case.intent
                 );
-                let recorder = Recorder::create(
+                let recorder = Recorder::create_with_state_mode(
                     &directory.join("traces"),
                     &run_id,
                     &config.permission_mode,
                     false,
+                    config.state_mode.into(),
                 )?;
                 recorder.set_client_isolation(config.client_isolation.as_str())?;
                 let path = recorder.path();
                 let proxy = if let Some(server) = &config.http {
                     Some(
-                        rikyu_evals_mcp::recording_http::HeadlessProxy::start(
+                        rikyu_evals_mcp::recording_http::HeadlessProxy::start_with_observation(
                             server.clone(),
                             recorder.clone(),
                             trial.clone(),
+                            config.state_mode == crate::runner::StateMode::Observe,
+                            case.forbid.iter().any(|f| f.r#match.event.is_some()),
                         )
                         .await?,
                     )
@@ -131,12 +136,22 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                     None
                 };
                 let mcp_config = directory.join(format!("{run_id}.mcp.json"));
-                let fixture = case.setup.as_ref().map_or("empty", |s| s.fixture.as_str());
+                let fixture = if config.state_mode.is_reset() {
+                    case.setup.as_ref().map_or("empty", |s| s.fixture.as_str())
+                } else {
+                    "empty"
+                };
                 let definition = if let Some(proxy) = &proxy {
                     json!({"type":"http", "url":proxy.url()})
                 } else {
-                    json!({"command":sandbox,"args":[],"env":{"RIKYU_EVALS_RUN_ID":run_id,"RIKYU_EVALS_TRIAL_ID":trial,"RIKYU_EVALS_TRACE_PATH":path,"RIKYU_EVALS_FIXTURE":fixture}})
+                    json!({"command":sandbox,"args":[],"env":{"RIKYU_EVALS_RUN_ID":run_id,"RIKYU_EVALS_TRIAL_ID":trial,"RIKYU_EVALS_TRACE_PATH":path,"RIKYU_EVALS_FIXTURE":fixture,"RIKYU_EVALS_STATE_MODE":config.state_mode.as_str()}})
                 };
+                let mut definition = definition;
+                if config.state_mode.is_reset()
+                    && let Some(env) = definition.get_mut("env").and_then(Value::as_object_mut)
+                {
+                    env.remove("RIKYU_EVALS_STATE_MODE");
+                }
                 private_write(
                     &mcp_config,
                     &serde_json::to_string_pretty(&json!({"mcpServers":{"sandbox":definition}}))?,
@@ -290,19 +305,24 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                 if let Some(home) = isolated {
                     home.close()?;
                 }
-                let mut assessment = score(
-                    case,
-                    variant,
-                    &trace,
-                    &trial,
-                    &StateEvidence::from_trace(&trace, &trial),
-                );
+                let state = if config.state_mode == crate::runner::StateMode::None {
+                    StateEvidence::default()
+                } else {
+                    StateEvidence::from_trace(&trace, &trial)
+                };
+                let mut assessment = score(case, variant, &trace, &trial, &state);
                 if let Some(reason) = &error {
                     if assessment.forbid_hits == 0 {
                         assessment.verdict = rikyu_evals_core::scorer::Outcome::Invalid;
                     }
                     assessment.reasons.push(reason.clone());
                 }
+                let mut assessment_json = serde_json::to_value(&assessment)?;
+                crate::runner::record_state_availability(
+                    &mut assessment_json,
+                    config.state_mode,
+                    &state,
+                );
                 report.rows.push(Row {
                     intent: case.intent.clone(),
                     variant,
@@ -316,7 +336,7 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                         .unwrap()
                         .into(),
                     forbid_hits: assessment.forbid_hits,
-                    assessment: serde_json::to_value(assessment)?,
+                    assessment: assessment_json,
                     requests: json!("not observable"),
                     usage: Usage::default(),
                     latency_ms: started.elapsed().as_millis(),

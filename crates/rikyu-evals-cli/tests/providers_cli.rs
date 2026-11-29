@@ -375,3 +375,38 @@ async fn ac_08_2_provider_errors_do_not_retry_or_follow_redirects() {
         assert!(report.rows.iter().all(|r| r.verdict == "INVALID"));
     }
 }
+
+#[test]
+fn state_mode_cli_records_policy_in_empty_run_and_validates_enum() {
+    for mode in ["none", "observe"] {
+        let temp = tempfile::tempdir().unwrap();
+        let output = command()
+            .args([
+                "run",
+                "--allow-unqualified",
+                "--state-mode",
+                mode,
+                "--filter",
+                "slice1-missing-case",
+                "--output",
+            ])
+            .arg(temp.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let json: Value =
+            serde_json::from_slice(&fs::read(temp.path().join("report.json")).unwrap()).unwrap();
+        assert_eq!(json["state_mode"], mode);
+        assert_eq!(json["schema_version"], "1.1");
+        assert!(
+            fs::read_to_string(temp.path().join("report.md"))
+                .unwrap()
+                .contains(&format!("State mode: {mode}"))
+        );
+    }
+    let output = command()
+        .args(["run", "--state-mode", "unknown"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+}

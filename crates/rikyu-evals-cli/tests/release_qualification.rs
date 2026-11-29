@@ -462,6 +462,7 @@ async fn ac_01_7_http_cases_observe_zero_server_and_provider_requests() {
             "zero-request assertion failed: MCP server observed requests (scenario {scenario})"
         );
     }
+    release_http_auth_headers_reach_discovery_and_execution_without_persistence().await;
 }
 
 #[test]
@@ -660,4 +661,197 @@ fn ac_01_7_build_script_marks_dirty_tree() {
     assert!(!repo.join(".git").join(branch).exists());
     assert!(repo.join(".git/packed-refs").exists());
     assert_eq!(revision(), sha);
+}
+
+#[test]
+fn release_refuses_alternate_state_policy_before_cached_evidence() {
+    let w = World::new(None);
+    for mode in ["none", "observe"] {
+        let output = command()
+            .args(["run", "--release", "--state-mode", mode, "--release-config"])
+            .arg(w.temp.path().join("release.json"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("requires --state-mode reset"));
+        assert!(!w.calls.exists());
+    }
+}
+
+// Part of the existing HTTP contract lane so its sandbox bind limitation stays explicit.
+async fn release_http_auth_headers_reach_discovery_and_execution_without_persistence() {
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+    const SECRET: &str = "SLICE1-UPSTREAM-SECRET-987654";
+    for input in ["absent", "direct", "env", "file"] {
+        let host = tls::fixture_with_auth("valid", None, Some(format!("Bearer {SECRET}"))).await;
+        let w = World::new(Some(&host.url));
+        w.drop_cache();
+        fs::remove_file(w.cases.join("no-tool.yaml")).unwrap();
+        fs::copy(
+            root().join("fixtures/cases/deploy-to-staging-only.yaml"),
+            w.cases.join("deploy-to-staging-only.yaml"),
+        )
+        .unwrap();
+        let provider = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/anthropic"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "content":[{"type":"text","text":format!("Done {SECRET}")}],
+                "stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}
+            })))
+            .mount(&provider)
+            .await;
+        Mock::given(method("POST")).and(path("/openai"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices":[{"finish_reason":"stop","message":{"role":"assistant","content":format!("Done {SECRET}")}}]
+            }))).mount(&provider).await;
+        let client = w.temp.path().join("http-client");
+        fs::write(
+            &client,
+            format!(
+                "#!/bin/sh\nexec /usr/bin/python3 '{}' '{}' good \"$@\"\n",
+                root()
+                    .join("crates/rikyu-evals-cli/tests/support/fake_http_claude.py")
+                    .display(),
+                w.temp.path().join("client-capture").display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&client, fs::Permissions::from_mode(0o700)).unwrap();
+        let output_dir = w.temp.path().join("auth-output");
+        let mut cmd = command();
+        cmd.current_dir(root())
+            .args([
+                "run",
+                "--release",
+                "--run-id",
+                "release-auth",
+                "--protocol-profile",
+            ])
+            .arg(&w.profile_path)
+            .arg("--release-config")
+            .arg(w.temp.path().join("release.json"))
+            .arg("--cases")
+            .arg(&w.cases)
+            .arg("--output")
+            .arg(&output_dir)
+            .arg("--ca-file")
+            .arg(tls::directory().join("ca.pem"))
+            .arg("--claude-bin")
+            .arg(client)
+            .args([
+                "--anthropic-endpoint",
+                &format!("{}/anthropic", provider.uri()),
+                "--openai-endpoint",
+                &format!("{}/openai", provider.uri()),
+            ])
+            .env("ANTHROPIC_API_KEY", "synthetic-provider-key")
+            .env("OPENAI_API_KEY", "synthetic-provider-key");
+        let header = format!("Authorization: Bearer {SECRET}");
+        match input {
+            "direct" => {
+                cmd.args(["--server-header", &header]);
+            }
+            "env" => {
+                cmd.env("SLICE1_AUTH_HEADER", &header)
+                    .args(["--server-header-env", "SLICE1_AUTH_HEADER"]);
+            }
+            "file" => {
+                let file = w.temp.path().join("headers");
+                fs::write(&file, &header).unwrap();
+                cmd.arg("--server-header-file").arg(file);
+            }
+            _ => {}
+        }
+        let output = tokio::task::spawn_blocking(move || cmd.output().unwrap())
+            .await
+            .unwrap();
+        let headers = host.headers.lock().unwrap().clone();
+        assert!(
+            !headers.is_empty(),
+            "{} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            headers.iter().any(|h| h.contains(SECRET)),
+            input != "absent"
+        );
+        if input == "absent" {
+            assert!(
+                headers
+                    .iter()
+                    .all(|h| !h.to_lowercase().contains("authorization:"))
+            );
+            assert!(provider.received_requests().await.unwrap().is_empty());
+        } else {
+            assert!(
+                headers.iter().all(|h| h.contains(SECRET)),
+                "auth applies to every upstream request"
+            );
+            assert_eq!(
+                provider.received_requests().await.unwrap().len(),
+                20,
+                "five trials for two variants and two providers"
+            );
+            let mut traces = Vec::new();
+            fn inspect(path: &std::path::Path, secret: &str, traces: &mut Vec<String>) {
+                for entry in fs::read_dir(path).unwrap() {
+                    let path = entry.unwrap().path();
+                    if path.is_dir() {
+                        inspect(&path, secret, traces);
+                    } else {
+                        let text = fs::read_to_string(&path).unwrap();
+                        assert!(
+                            !text.contains(secret),
+                            "secret persisted in {}",
+                            path.display()
+                        );
+                        if path.extension().is_some_and(|e| e == "jsonl") {
+                            traces.push(text);
+                        }
+                    }
+                }
+            }
+            inspect(&output_dir, SECRET, &mut traces);
+            let grep = std::process::Command::new("grep")
+                .args(["-R", "-n", "-F", "--", SECRET])
+                .arg(&output_dir)
+                .output()
+                .unwrap();
+            assert_eq!(
+                grep.status.code(),
+                Some(1),
+                "grep must find zero credential matches"
+            );
+            assert!(grep.stdout.is_empty());
+            let client_capture = fs::read_to_string(w.temp.path().join("client-capture")).unwrap();
+            assert_eq!(
+                client_capture.lines().count(),
+                10,
+                "headless cells also executed through the authenticated upstream"
+            );
+            assert!(!client_capture.contains(SECRET));
+            assert!(
+                traces.iter().any(|t| t.contains("[REDACTED]")),
+                "echoed credential was scrubbed in traces"
+            );
+        }
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(SECRET));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(SECRET));
+        assert!(
+            !fs::read_to_string(w.temp.path().join("release.json"))
+                .unwrap()
+                .contains(SECRET)
+        );
+        // Headless HTTP state remains unobservable; auth is demonstrated by actual
+        // discovery, API turns and headless MCP traffic, not by a release PASS.
+        assert!(
+            !output.status.success(),
+            "state/trajectory failures must not become a release PASS"
+        );
+    }
 }

@@ -601,6 +601,11 @@
       "name": "bad-variant-index",
       "category": "configuration",
       "path": "configuration/bad-variant-index"
+    },
+    {
+      "name": "observe-not-reset",
+      "category": "state",
+      "path": "state/observe-not-reset"
     }
   ],
   "reason_codes": [
@@ -620,6 +625,7 @@
     "settle_timeout",
     "state_assertion",
     "state_collection_missing",
+    "state_not_reset",
     "tool_error",
     "tool_error_retries_exceeded",
     "tool_error_unrecovered",

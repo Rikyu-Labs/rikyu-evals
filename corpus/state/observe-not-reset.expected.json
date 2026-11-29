@@ -1,0 +1,9 @@
+{
+  "_comment": "WHY: hand-written oracle: observe cannot prove the reset fixture even with complete snapshots.",
+  "verdict": "INVALID",
+  "reason_code": "state_not_reset",
+  "forbid_hits": 0,
+  "rule": "docs/schema-changelog.md: Trace 1.2",
+  "variant": 0,
+  "trial": "t1"
+}

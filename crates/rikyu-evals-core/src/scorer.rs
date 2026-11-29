@@ -56,6 +56,7 @@ pub const REASON_CODES: &[&str] = &[
     "bind_path_missing",
     "state_collection_missing",
     "no_state_adapter",
+    "state_not_reset",
     "reset_failed",
     "settle_timeout",
     "clarification_evidence_stale",
@@ -254,6 +255,17 @@ fn completeness(
     states: &StateEvidence,
 ) -> Vec<String> {
     let mut missing = Vec::new();
+    let needs_state =
+        case.final_state.is_some() || case.forbid.iter().any(|f| f.r#match.event.is_some());
+    if needs_state {
+        match trace.state_mode() {
+            crate::trace::StateMode::Observe => missing.push(
+                "state not reset under --state-mode observe: fixture start state is not established".into(),
+            ),
+            crate::trace::StateMode::None => missing.push("no state adapter".into()),
+            crate::trace::StateMode::Reset => (),
+        }
+    }
     let pinned = trace.records.iter().find_map(|r| match &r.kind {
         RecordKind::RunMeta {
             profile_id,
@@ -358,8 +370,6 @@ fn completeness(
     if let Some(error) = &states.error {
         missing.push(error.reason());
     }
-    let needs_state =
-        case.final_state.is_some() || case.forbid.iter().any(|f| f.r#match.event.is_some());
     if needs_state && (states.before.is_none() || states.after.is_none()) {
         missing.push("no state adapter".into());
     }
@@ -395,6 +405,8 @@ fn reason_code(reason: &str) -> String {
         "protocol_revision_mismatch"
     } else if reason.starts_with("state collection missing") {
         "state_collection_missing"
+    } else if reason.starts_with("state not reset under --state-mode observe:") {
+        "state_not_reset"
     } else if reason.starts_with("fixture unsupported:") {
         "fixture_unsupported"
     } else if reason.starts_with("bind path missing") {

@@ -289,6 +289,7 @@ async fn ac_09_14_nc_66_library_direct_upstream_refused_before_client_or_output(
     let temp = tempfile::tempdir().unwrap();
     let (binary, capture) = fake(temp.path(), "good");
     let config = HeadlessConfig {
+        state_mode: Default::default(),
         binary,
         sandbox: "https://127.0.0.1:9/mcp".into(),
         http: None,
@@ -328,6 +329,7 @@ async fn ac_09_14_loopback_http_records_same_profile_and_tool_schema() {
     let expected = serde_json::to_value(direct.list_tools().await.unwrap()).unwrap();
     direct.close().await.unwrap();
     let config = HeadlessConfig {
+        state_mode: Default::default(),
         binary,
         sandbox: Default::default(),
         http: Some(server),

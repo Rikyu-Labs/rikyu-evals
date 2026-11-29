@@ -54,6 +54,9 @@ pub struct Qualification {
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Report {
+    /// Omission in legacy reports means reset; preserve their exact default bytes.
+    #[serde(default, skip_serializing_if = "crate::runner::StateMode::is_reset")]
+    pub state_mode: crate::runner::StateMode,
     #[serde(default)]
     pub trust: rikyu_evals_mcp::trust::TrustRecord,
     #[serde(default)]
@@ -73,6 +76,7 @@ pub struct Report {
 impl Report {
     pub fn new(run_id: String, plan: Plan, release: bool) -> Self {
         Self {
+            state_mode: Default::default(),
             qualification: Qualification::default(),
             trust: Default::default(),
             schema_version: "1.0".into(),
@@ -87,6 +91,10 @@ impl Report {
             cost: "not estimated (no price table)".into(),
             tokens_missing: "n/a".into(),
         }
+    }
+    pub fn set_state_mode(&mut self, mode: crate::runner::StateMode) {
+        self.state_mode = mode;
+        self.schema_version = if mode.is_reset() { "1.0" } else { "1.1" }.into();
     }
     pub fn exit_code(&self) -> u8 {
         if self.release
@@ -173,6 +181,16 @@ impl Report {
             self.partial,
             self.cost
         );
+        if !self.state_mode.is_reset() {
+            out = out.replacen(
+                "\n\nQualification:",
+                &format!(
+                    "\n\nState mode: {}\n\nQualification:",
+                    self.state_mode.as_str()
+                ),
+                1,
+            );
+        }
         let suffix =
             if self.qualification.status == rikyu_evals_mcp::QualificationStatus::Unqualified {
                 " [UNQUALIFIED]"

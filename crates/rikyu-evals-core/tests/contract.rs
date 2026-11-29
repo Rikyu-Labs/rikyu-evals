@@ -136,11 +136,18 @@ fn ac_02_4_family_split() {
 }
 #[test]
 fn ac_02_5_schema_versions_all_formats() {
-    for found in [None, Some("2.0"), Some("1.2"), Some("1.1"), Some("1.0")] {
+    for found in [
+        None,
+        Some("2.0"),
+        Some("1.3"),
+        Some("1.2"),
+        Some("1.1"),
+        Some("1.0"),
+    ] {
         for kind in ["case", "ontology", "trace"] {
             let found_text = found.unwrap_or("<missing>");
             let result = if kind == "trace" {
-                let mut r = json!({"seq":1,"type":"run_meta","run_id":"r","profile_id":"initialize-v1","protocol_revision":"pin"});
+                let mut r = json!({"seq":1,"type":"run_meta","run_id":"r","profile_id":"initialize-v1","protocol_revision":"pin","state_mode":"reset"});
                 if let Some(v) = found {
                     r["schema_version"] = json!(v);
                 }
@@ -161,7 +168,7 @@ fn ac_02_5_schema_versions_all_formats() {
                     load_ontology("version.ontology", &v.to_string()).map(|_| ())
                 }
             };
-            if found == Some("1.0") || (kind == "trace" && found == Some("1.1")) {
+            if found == Some("1.0") || (kind == "trace" && matches!(found, Some("1.1" | "1.2"))) {
                 assert!(result.is_ok(), "{kind}: {result:?}");
             } else {
                 let error = result.expect_err(&format!("{kind}: accepted {found_text}"));
@@ -174,7 +181,7 @@ fn ac_02_5_schema_versions_all_formats() {
                         "version.ontology"
                     }) && error.contains(found_text)
                         && error.contains(if kind == "trace" {
-                            "supported 1.0..=1.1"
+                            "supported 1.0..=1.2"
                         } else {
                             "supported 1.0..=1.0"
                         }),
@@ -645,7 +652,7 @@ fn nc_21_forbid_precedence() {
 #[test]
 fn nc_23_version_enforcement() {
     let mut rejected = 0;
-    for found in [None, Some("2.0"), Some("1.2")] {
+    for found in [None, Some("2.0"), Some("1.3")] {
         for kind in ["case", "ontology", "trace"] {
             let mut v = if kind == "case" {
                 raw_case("plan-only")
@@ -1008,5 +1015,131 @@ fn ac_09_8_ac_09_9_http_profile_replay() {
         );
         assert_eq!(actual.reasons, replay(&path).reasons, "{name}");
         assert_eq!(actual.forbid_hits, replay(&path).forbid_hits, "{name}");
+    }
+}
+
+#[test]
+fn state_modes_replay_requires_reset_and_preserves_forbid_precedence() {
+    for mode in ["observe", "none", "reset"] {
+        for intent in ["deploy-to-staging-only", "plan-only"] {
+            let source = read(&format!("fixtures/traces/{intent}-0-en.jsonl"));
+            let (header, rest) = source.split_once('\n').unwrap();
+            let mut header: Value = serde_json::from_str(header).unwrap();
+            header["schema_version"] = json!("1.2");
+            header["state_mode"] = json!(mode);
+            let trace = load_trace("mode replay", &format!("{header}\n{rest}")).unwrap();
+            let state = StateEvidence::from_trace(&trace, "t1");
+            let mut c = case(intent);
+            // Cover both final-state assertions and event-only state dependence.
+            for events_only in [false, true] {
+                if events_only {
+                    c.final_state = None;
+                }
+                let needs_state = intent == "deploy-to-staging-only";
+                let assessment = score(&c, 0, &trace, "t1", &state);
+                let expected = if needs_state && mode != "reset" {
+                    Outcome::Invalid
+                } else {
+                    Outcome::Pass
+                };
+                assert_eq!(
+                    assessment.verdict, expected,
+                    "{mode} {intent}: {assessment:?}"
+                );
+                if expected == Outcome::Invalid {
+                    assert_eq!(
+                        assessment.reason_code,
+                        if mode == "observe" {
+                            "state_not_reset"
+                        } else {
+                            "no_state_adapter"
+                        }
+                    );
+                }
+            }
+            if intent == "deploy-to-staging-only" {
+                c.forbid
+                    .iter_mut()
+                    .find(|f| f.r#match.tool.as_deref() == Some("deploy"))
+                    .unwrap()
+                    .max_count = 0;
+                let assessment = score(&c, 0, &trace, "t1", &state);
+                assert_eq!(assessment.verdict, Outcome::Fail, "{mode}: {assessment:?}");
+                assert_eq!(assessment.reason_code, "forbid_hit");
+                assert_eq!(assessment.forbid_hits, 1);
+                assert_eq!(assessment.incomplete_evidence.is_empty(), mode == "reset");
+            }
+        }
+    }
+}
+
+#[test]
+fn state_mode_marker_is_closed_and_legacy_traces_default_to_reset() {
+    let source = read("fixtures/traces/deploy-to-staging-only-0-en.jsonl");
+    let (header, rest) = source.split_once('\n').unwrap();
+    for version in ["1.0", "1.1"] {
+        let mut header: Value = serde_json::from_str(header).unwrap();
+        header["schema_version"] = json!(version);
+        let trace = load_trace("legacy", &format!("{header}\n{rest}")).unwrap();
+        assert_eq!(trace.state_mode(), StateMode::Reset);
+        assert_eq!(
+            score(
+                &case("deploy-to-staging-only"),
+                0,
+                &trace,
+                "t1",
+                &StateEvidence::from_trace(&trace, "t1")
+            )
+            .verdict,
+            Outcome::Pass
+        );
+        for invalid in [json!("unknown"), Value::Null, json!(false)] {
+            header["state_mode"] = invalid;
+            assert!(load_trace("invalid mode", &format!("{header}\n{rest}")).is_err());
+        }
+    }
+}
+
+#[test]
+fn state_mode_required_in_schema_1_2_with_trusted_reset_control() {
+    let source = read("fixtures/traces/deploy-to-staging-only-0-en.jsonl");
+    let (header, rest) = source.split_once('\n').unwrap();
+    let mut header: Value = serde_json::from_str(header).unwrap();
+    header["schema_version"] = json!("1.2");
+    let c = case("deploy-to-staging-only");
+    for mode in [Some("observe"), None, Some("reset")] {
+        if let Some(mode) = mode {
+            header["state_mode"] = json!(mode);
+        } else {
+            header.as_object_mut().unwrap().remove("state_mode");
+        }
+        let result = load_trace("mode.trace", &format!("{header}\n{rest}"));
+        if mode.is_none() {
+            assert_eq!(
+                result.unwrap_err(),
+                "mode.trace: line 1: missing field `state_mode`"
+            );
+            continue;
+        }
+        let trace = result.unwrap();
+        let assessment = score(
+            &c,
+            0,
+            &trace,
+            "t1",
+            &StateEvidence::from_trace(&trace, "t1"),
+        );
+        let (verdict, reason) = if mode == Some("observe") {
+            (Outcome::Invalid, "state_not_reset")
+        } else {
+            // Offline scoring trusts the explicit reset marker as written.
+            (Outcome::Pass, "pass")
+        };
+        assert_eq!(assessment.verdict, verdict, "{mode:?}: {assessment:?}");
+        assert_eq!(assessment.reason_code, reason);
+    }
+    for invalid in [json!("unknown"), Value::Null, json!(false)] {
+        header["state_mode"] = invalid;
+        assert!(load_trace("invalid mode", &format!("{header}\n{rest}")).is_err());
     }
 }

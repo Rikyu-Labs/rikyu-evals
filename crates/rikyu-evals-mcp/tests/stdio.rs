@@ -1340,3 +1340,26 @@ async fn protocol_revision_cap_recording() {
 async fn protocol_revision_cap_requires_initialized() {
     revision_probe(true, false, "2026-07-28").await;
 }
+
+#[test]
+fn recorder_state_mode_survives_transport_and_headless_handoff() {
+    use rikyu_evals_core::trace::StateMode;
+    use rikyu_evals_mcp::recorder::Recorder;
+    for mode in [StateMode::Reset, StateMode::Observe, StateMode::None] {
+        let temp = Temp::new();
+        let recorder =
+            Recorder::create_with_state_mode(&temp.0, "mode", "acceptEdits", false, mode).unwrap();
+        recorder.set_client_isolation("isolated").unwrap();
+        recorder.set_transport("streamable-http").unwrap();
+        assert_eq!(recorder.trace().unwrap().state_mode(), mode);
+        assert_eq!(recorder.live_trace().state_mode(), mode);
+        let path = recorder.path();
+        drop(recorder);
+        let recorder = Recorder::resume(&path, "mode").unwrap();
+        recorder.set_attempts_observable(true).unwrap();
+        let trace = recorder.trace().unwrap();
+        assert_eq!(trace.schema_version, "1.2");
+        assert_eq!(trace.state_mode(), mode);
+        assert_eq!(recorder.live_trace().state_mode(), mode);
+    }
+}

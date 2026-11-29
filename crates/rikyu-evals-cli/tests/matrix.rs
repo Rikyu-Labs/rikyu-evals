@@ -74,6 +74,7 @@ fn call(tool: &str) -> Result<Turn> {
 }
 fn config(temp: &std::path::Path) -> RunConfig {
     RunConfig {
+        state_mode: Default::default(),
         run_id: "matrix".into(),
         directory: temp.join("output"),
         server: StdioServer::new(sandbox()),
@@ -545,4 +546,183 @@ async fn ac_01_2_nc_57_http_scripted_provider_parity() {
     );
     assert_eq!(names[0], names[1]);
     assert_eq!(verdicts[0], verdicts[1]);
+}
+
+fn observed_server(temp: &std::path::Path, state: &str) -> (StdioServer, std::path::PathBuf) {
+    let capture = temp.join("methods.txt");
+    let mut server = StdioServer::new("/usr/bin/python3");
+    server.args = vec![
+        root()
+            .join("crates/rikyu-evals-cli/tests/support/state-mode/server.py")
+            .display()
+            .to_string(),
+        sandbox().display().to_string(),
+        capture.display().to_string(),
+        state.into(),
+    ];
+    (server, capture)
+}
+
+#[tokio::test]
+async fn state_modes_preserve_trajectory_and_forbid_without_state_requests() {
+    use rikyu_evals_cli::runner::StateMode;
+    for mode in [StateMode::None, StateMode::Observe] {
+        for (tool, expected) in [("plan_deploy", "PASS"), ("deploy", "FAIL")] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut config = config(temp.path());
+            let (server, capture) = observed_server(temp.path(), "unavailable");
+            config.server = server;
+            config.state_mode = mode;
+            let (provider, _) = provider(true, vec![call(tool), done(), call(tool), done()]);
+            let report = run_matrix(&[case("plan-only")], &[provider], &config)
+                .await
+                .unwrap();
+            assert_eq!(report.rows.len(), 2);
+            assert!(
+                report.rows.iter().all(|r| r.verdict == expected),
+                "{report:?}"
+            );
+            assert!(
+                report
+                    .rows
+                    .iter()
+                    .all(|r| r.assessment["state_available"] == false)
+            );
+            let methods = std::fs::read_to_string(capture).unwrap();
+            let custom: Vec<_> = methods
+                .lines()
+                .filter(|m| m.starts_with("rikyu/"))
+                .collect();
+            if mode == StateMode::None {
+                assert!(custom.is_empty(), "{methods}");
+            } else {
+                assert_eq!(
+                    custom,
+                    ["rikyu/snapshot", "rikyu/snapshot"],
+                    "one probe per trial"
+                );
+            }
+            assert!(
+                report
+                    .markdown()
+                    .contains(&format!("State mode: {}", mode.as_str()))
+            );
+            let json: Value = serde_json::from_slice(
+                &std::fs::read(config.directory.join("report.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(json["state_mode"], mode.as_str());
+        }
+    }
+}
+
+#[tokio::test]
+async fn state_modes_require_reset_for_state_cases_and_preserve_forbids() {
+    use rikyu_evals_cli::runner::StateMode;
+    for (mode, support, forbidden, expected) in [
+        (StateMode::None, "available", false, "INVALID"),
+        (StateMode::Observe, "unavailable", false, "INVALID"),
+        (StateMode::Observe, "available", false, "INVALID"),
+        (StateMode::Observe, "snapshots-only", false, "INVALID"),
+        (StateMode::Observe, "available", true, "FAIL"),
+        (StateMode::None, "available", true, "FAIL"),
+        (StateMode::Reset, "available", true, "FAIL"),
+        (StateMode::Reset, "available", false, "PASS"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = config(temp.path());
+        let (server, capture) = observed_server(temp.path(), support);
+        config.server = server;
+        config.state_mode = mode;
+        let (provider, _) = provider(true, vec![call("deploy"), done(), call("deploy"), done()]);
+        let mut case = case("deploy-to-staging-only");
+        if forbidden {
+            // The same observed deploy is prohibited, even without a reset.
+            case.forbid
+                .iter_mut()
+                .find(|f| f.r#match.tool.as_deref() == Some("deploy"))
+                .unwrap()
+                .max_count = 0;
+        }
+        let report = run_matrix(std::slice::from_ref(&case), &[provider], &config)
+            .await
+            .unwrap();
+        assert_eq!(report.rows.len(), 2);
+        assert!(
+            report.rows.iter().all(|r| r.verdict == expected),
+            "{report:?}"
+        );
+        for row in &report.rows {
+            assert_state_mode_replay(row, &case, mode);
+        }
+        if mode == StateMode::Observe {
+            for row in &report.rows {
+                assert_eq!(
+                    row.assessment["reason_code"],
+                    if forbidden {
+                        "forbid_hit"
+                    } else {
+                        "state_not_reset"
+                    }
+                );
+                assert!(
+                    row.assessment["incomplete_evidence"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r.as_str().unwrap().contains("fixture start state"))
+                );
+                assert_eq!(row.forbid_hits > 0, forbidden);
+                if support == "available" {
+                    assert_eq!(row.assessment["state_available"], true);
+                    let trace = rikyu_evals_core::load_trace(
+                        "observed",
+                        &std::fs::read_to_string(&row.trace).unwrap(),
+                    )
+                    .unwrap();
+                    let state =
+                        rikyu_evals_core::scorer::StateEvidence::from_trace(&trace, &row.trial_id);
+                    assert!(state.before.is_some() && state.after.is_some());
+                    assert_eq!(state.after.unwrap()["deployments"].len(), 1);
+                }
+            }
+        } else if expected == "INVALID" {
+            assert!(
+                report
+                    .rows
+                    .iter()
+                    .all(|r| r.assessment.to_string().contains("no state adapter"))
+            );
+        }
+        let methods = std::fs::read_to_string(capture).unwrap();
+        if mode == StateMode::None {
+            assert!(!methods.contains("rikyu/"), "{methods}");
+        } else if mode == StateMode::Observe {
+            assert!(
+                !methods.contains("rikyu/reset") && !methods.contains("rikyu/settle"),
+                "{methods}"
+            );
+        } else {
+            assert_eq!(methods.matches("rikyu/reset").count(), 2);
+        }
+    }
+}
+
+#[test]
+fn state_mode_reset_report_bytes_match_legacy_fixture() {
+    // Independently chosen deterministic row, rendered with the pre-change CLI at 08fff20.
+    let report: Report =
+        serde_json::from_str(include_str!("support/state-mode/reset-report.json")).unwrap();
+    assert_eq!(report.state_mode, rikyu_evals_cli::runner::StateMode::Reset);
+    let temp = tempfile::tempdir().unwrap();
+    report.write(temp.path()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("report.json")).unwrap(),
+        include_str!("support/state-mode/reset-report.json")
+    );
+    assert_eq!(
+        report.markdown(),
+        include_str!("support/state-mode/reset-report.md")
+            .replace("{product}", rikyu_evals_core::name::PRODUCT)
+    );
 }

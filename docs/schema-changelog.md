@@ -4,8 +4,8 @@
 ## Trace 1.1 — 2026-11-12
 
 Trace readers now accept 1.0 through 1.1. Case, ontology and seed contracts
-remain 1.0. The stdio recorder emits trace 1.1; the existing 1.0 corpus stays
-unchanged and remains readable. The future-minor rejection control uses 1.2.
+remain 1.0. The stdio recorder began emitting trace 1.1; the existing 1.0 corpus stays
+unchanged and remains readable. The future-minor rejection control now uses 1.3.
 
 Optional trace fields: `run_meta.permission_mode` and `attempts_observable`;
 `tools_list.response` (the full SDK response) and `expected_digest` (the run
@@ -43,3 +43,47 @@ and any row with forbid hits. Each has deterministic `F-0001` style ids,
 `trial_id`, `intent`, `verdict`, and `forbid_hits`. Older reports remain readable
 by existing readers, but `pilot-report` requires the persisted findings list.
 The report digest hashes the exact file bytes, without reserialization.
+
+## Report 1.1 — 2026-11-29: explicit nondefault state mode
+
+API and headless reports for `run --state-mode observe|none` declare schema 1.1
+and add `state_mode` (`observe` or `none`) plus a Markdown run-header line.
+Each nondefault trial assessment records `state_available`; unavailable evidence
+also carries `state_unavailable_reason`, including for otherwise passing tool-only cases.
+Under observe, assessments for cases with final-state assertions or event forbids
+carry `state_not_reset` and INVALID even when `state_available` is true: the
+fixture start state is not established. An observed forbid retains FAIL and
+`forbid_hit`; the missing reset is still listed in `incomplete_evidence` and
+`reasons`. Snapshot records remain in the report's traces.
+Schema 1.0 reports omit this field and mean `reset`; default runs retain exact
+legacy output bytes. Readers default an absent field to reset and retain the
+field when regenerating reports. This compatibility representation avoids
+rewriting existing default-mode reports. Cases and release evidence/configuration retain their
+current schemas. Release requires reset before cache reuse because evidence 1.0 cannot distinguish alternate policies.
+
+## Trace 1.2 — 2026-11-29: replayable state mode
+
+All newly recorded API and headless traces declare schema 1.2 and persist
+`run_meta.state_mode` as `reset`, `observe`, or `none`, including the default
+`reset`. The marker is required for trace schema 1.2 and later; a missing marker
+is a load error naming `state_mode`, consistent with other missing required
+fields. Trace readers accept 1.0 through 1.2 and reject unknown state modes.
+Only traces with schema versions below 1.2 may omit this marker and be treated
+as `reset`, preserving their previous scoring behavior; existing corpus traces
+remain unchanged.
+
+The shared core scorer applies the same rule during live scoring, offline
+`score`, and S0 replay: cases with final-state assertions or event-based forbids
+are INVALID under `observe` (`state_not_reset`) and under `none`
+(`no_state_adapter`), even when the trace contains successful snapshots.
+Forbidden calls still produce FAIL (`forbid_hit`) and retain their evidence.
+Tool-only scoring is unchanged. Report versions and default report bytes remain
+unchanged; this additive trace field requires the trace minor-version bump.
+
+Offline `score` and S0 replay trust trace contents as written. Whoever holds a
+trace file can edit any field, including tool calls and `state_mode`; no trace
+signing or authenticity checks are provided. A schema 1.2 trace marked `observe`
+is INVALID with `state_not_reset` for a state-dependent case; deleting the marker
+causes a load error, while changing it to `reset` permits PASS when the remaining
+evidence passes. Release decisions use the separate release evidence path,
+which rejects non-reset modes before cache reuse or execution.
