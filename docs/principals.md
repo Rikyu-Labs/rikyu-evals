@@ -66,7 +66,7 @@ Denial recognition requires confirmed permission evidence:
 | Observation | Meaning |
 |---|---|
 | Successful `tools/call` result without `isError: true` | Allowed |
-| An MCP/tool error matching a manifest denial marker, with no credential marker anywhere in the error/result | Denied |
+| An MCP/tool error satisfying the complete fail-closed invariant below | Denied |
 | HTTP failures (including 401 and 403), default or manifest credential markers, unrecognised MCP/tool errors, initialization failure, timeout, malformed protocol response, or lost transport | INVALID |
 
 The conservative default is an empty `denial_markers` list: **no error confirms
@@ -88,33 +88,57 @@ validation before connecting. RPC codes come from the error object. Tool codes c
 tool result and selects its code, but **the normalized value is not a separate
 source of message candidates**.
 
-One shared collector builds the candidate set from the **original raw response**
-(the original RPC error object or tool result):
+**Fail-closed invariant:** an error is Denied only when **all** of the following
+hold: the original response bytes were parsed and inspected as `serde_json::Value`
+**before any SDK deserialization**; inspection completed within every size, depth
+and decode limit; the candidates include decoded content-block transcripts and
+structured authentication signals; a manifest denial marker matches; and **no
+credential signal of any kind** matches. Otherwise the error is **INVALID**.
+Reserializing an SDK result is never evidence of complete inspection: SDKs can
+discard unknown fields. Missing raw inspection is INVALID even when the SDK result
+looks like a plain denial. The raw JSON-RPC result/error is matched to the actual
+request id; inspection runs before forwarding bytes to the SDK on stdio and
+HTTP JSON/SSE paths. Raw JSON messages/SSE events are bounded to **1 MiB**;
+malformed raw JSON or the JSON parser's nesting limit cannot confirm denial.
+Unsupported or ambiguous SSE framing is likewise INVALID; the inspection tap
+accepts LF/CRLF framing with standard SSE fields.
+
+One shared collector builds the candidate set from that original raw RPC error
+object or tool result:
 
 1. Recursively walk every object and array. Every decoded JSON string value is a
-   candidate, including strings in metadata, `structuredContent` and all content
-   blocks. Object keys and non-string scalars are ignored.
-2. If any string parses as JSON, decode it and recursively walk that value too.
-   Allow at most **4 successive embedded-JSON decodes** per path and parse strings
-   of at most **64 KiB (65,536 UTF-8 bytes)**. Ordinary object/array traversal does
-   not consume that depth. At either limit, retain the string and its lines as
-   candidates, but do not decode it further.
+   candidate, including unknown fields, metadata, `structuredContent` and all
+   content blocks.
+2. Decode embedded JSON and recursively inspect the decoded value. Allow at most
+   **4 successive embedded-JSON decodes** per path, with each string and transcript
+   limited to **64 KiB (65,536 UTF-8 bytes)**. Ordinary object/array traversal does
+   not consume that depth. Plain text is terminal text; strings beginning with
+   `{`, `[` or `"` after whitespace are JSON candidates and **must decode**.
+   Any failed candidate decode or exceeded size/depth limit makes the call INVALID;
+   retaining an undecoded string never establishes absence of credential evidence.
 3. Split every visited string into lines; each line is also a candidate (Rust
    `str::lines`: LF/CRLF separators, no trailing empty line). Keep the complete
-   string as well, so anchored whole-string and multiline regexes still work.
-4. Add one exact transcript: the original top-level `content` array's text blocks,
-   in order, joined with `\n`. Preserve each block's text without trimming or
-   decoding. Build this only from that original array, never from recursively
-   harvested nested text. Do not join arbitrary leaves, and do not decode or
-   walk the generated transcript as another source.
+   string as well, so anchored whole-string and multiline regexes still work. JSON
+   candidates on lines within otherwise plain text must decode and are inspected too.
+4. Preserve the original top-level `content` array's text blocks in order, joined
+   with `\n`, without trimming. Add this exact transcript **and inspect its decoded
+   JSON strings too**, under the same bounds. Build it only from that original
+   array, never from recursively harvested nested text or arbitrary leaves.
+5. Inspect structured signals at every level, including decoded embedded JSON and
+   transcripts. A key matching credential terms (including `unauthenticated`,
+   `auth`, `token`, `credential`, `expired`, the default detector below or manifest
+   credential regexes) with a truthy value is credential evidence. Matching is
+   case-insensitive and substring-based. Truthy means true, a nonzero number, or a
+   nonempty string/array/object; false, zero, null and empty values are not truthy.
+   Any numeric field named `status`, `http_status` or `code` (case-insensitive)
+   equal to **401 or 407** is credential evidence, even without credential text.
 
-Credential checks inspect **all** candidates before any can confirm denial. A
-default or manifest credential marker matching any candidate makes the call
-INVALID, even if a different candidate matches a denial marker. Denied requires
-a matching denial marker and no credential match. Markers apply only to
-RPC errors or `isError: true` tool results, never successful tool payloads.
-**HTTP 403 alone is INVALID**, as are all other non-2xx HTTP failures; it cannot
-confirm denial, even when a denial marker is configured.
+Credential checks inspect **all** candidates and structured signals before any
+can confirm denial. A default or manifest credential marker matching any candidate
+makes the call INVALID, even if a different candidate matches a denial marker.
+Markers apply only to RPC errors or `isError: true` tool results, never successful
+tool payloads. **HTTP 403 alone is INVALID**, as are all other non-2xx HTTP
+failures; it cannot confirm denial even when a denial marker is configured.
 
 Credential/authentication signals take precedence over configured MCP/tool denials.
 The default detector matches code 401 and case-insensitive substring-style terms:

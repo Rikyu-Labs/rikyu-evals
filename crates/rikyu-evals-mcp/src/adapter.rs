@@ -8,7 +8,7 @@ use rmcp::{
     RoleClient, ServiceExt,
     model::*,
     service::{RunningService, RxJsonRpcMessage, TxJsonRpcMessage},
-    transport::{TokioChildProcess, Transport},
+    transport::Transport,
 };
 use serde_json::Value;
 use std::{
@@ -17,6 +17,8 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+pub(crate) mod raw;
 
 #[derive(Clone)]
 pub struct StdioServer {
@@ -56,13 +58,16 @@ impl StdioServer {
         let connection_id = recorder
             .as_ref()
             .map_or_else(|| format!("{run_id}/direct"), Recorder::connection_id);
-        let transport = TokioChildProcess::new(self.child_command(run_id)).map_err(unreachable)?;
+        let inspection = raw::Inspector::default();
+        let transport = raw::ChildTransport::spawn(self.child_command(run_id), inspection.clone())
+            .map_err(unreachable)?;
         let observer = ObservedTransport {
             inner: transport,
             recorder: recorder.clone(),
             connection_id: connection_id.clone(),
             handshake: Arc::default(),
             scope: None,
+            inspection,
         };
         let config = ClientConfig::new(
             ClientCapabilities::default(),
@@ -156,23 +161,38 @@ impl Session {
             .as_object()
             .ok_or("tool arguments must be an object")?
             .clone();
-        let result = tokio::time::timeout(
-            self.timeout,
-            self.service.call_tool_once(
-                CallToolRequestParams::new(name.to_owned()).with_arguments(arguments),
-            ),
-        )
+        let inspection = raw::Inspection::new(markers, credential_markers);
+        let mut request = CallToolRequest::new(
+            CallToolRequestParams::new(name.to_owned()).with_arguments(arguments),
+        );
+        // Local-only extension: ObservedTransport associates the raw inspection with
+        // the SDK's actual request id before any bytes are sent.
+        request.extensions.insert(inspection.clone());
+        let result = tokio::time::timeout(self.timeout, async {
+            self.service
+                .send_request_with_option(
+                    ClientRequest::CallToolRequest(request),
+                    rmcp::service::PeerRequestOptions::with_timeout(self.timeout),
+                )
+                .await?
+                .await_response()
+                .await
+        })
         .await;
         let status = self
             .scope
             .as_ref()
             .and_then(|s| s.lock().unwrap().post_status);
-        let response = match result {
-            Ok(Ok(CallToolResponse::Complete(result))) => Ok(serde_json::to_value(result)?),
-            Ok(Err(rmcp::ServiceError::McpError(error))) => Err(Some(error)),
-            _ => Err(None),
-        };
-        let reply = permission_response(status, response, markers, credential_markers)?;
+        if status.is_some_and(|s| !(200..300).contains(&s)) {
+            return Err("probe HTTP failure".into());
+        }
+        match result {
+            Ok(Ok(ServerResult::CallToolResult(_))) | Ok(Err(rmcp::ServiceError::McpError(_))) => {}
+            _ => return Err("probe transport or protocol failure".into()),
+        }
+        // Never reconstruct evidence from an SDK value: unknown wire fields may
+        // already have been discarded. The raw reader classified it first.
+        let reply = inspection.take()?;
         self.check_scope()?;
         Ok(reply)
     }
@@ -198,6 +218,7 @@ struct Handshake {
     t_result: u64,
 }
 struct ObservedTransport<T> {
+    inspection: raw::Inspector,
     scope: Option<Arc<Mutex<crate::http::Scope>>>,
     inner: T,
     recorder: Option<Recorder>,
@@ -211,6 +232,11 @@ impl<T: Transport<RoleClient>> Transport<RoleClient> for ObservedTransport<T> {
         item: TxJsonRpcMessage<RoleClient>,
     ) -> impl Future<Output = std::io::Result<()>> + Send + 'static {
         let value = serde_json::to_value(&item).unwrap();
+        if let JsonRpcMessage::Request(request) = &item
+            && let Some(inspection) = request.request.extensions().get::<raw::Inspection>()
+        {
+            self.inspection.register(value["id"].clone(), inspection);
+        }
         if value["method"] == "initialize" {
             let mut h = self.handshake.lock().unwrap();
             h.request = Some(value["params"].clone());
@@ -366,6 +392,7 @@ impl HttpServer {
             connection_id: connection_id.clone(),
             handshake: Arc::default(),
             scope: Some(scope.clone()),
+            inspection: scope.lock().unwrap().inspection.clone(),
         };
         let service = tokio::time::timeout(self.timeout, config.serve(observer))
             .await
@@ -399,55 +426,136 @@ impl StdioServer {
     }
 }
 
-// Bounds apply to JSON embedded in strings, not traversal of the original response.
+// Ordinary object/array traversal does not consume the embedded decode budget.
 const PERMISSION_JSON_DECODE_DEPTH: usize = 4;
 const PERMISSION_JSON_MAX_BYTES: usize = 64 * 1024;
 
-/// Candidates come only from the original response: every string and its lines,
-/// recursively decoded JSON strings, and the exact original content-block transcript.
-/// Never join harvested leaves or visit the normalized value as another source.
-fn permission_error_strings(value: &Value) -> Vec<String> {
-    fn visit(value: &Value, decode_depth: usize, strings: &mut Vec<String>) {
+struct PermissionEvidence {
+    strings: Vec<String>,
+    credential: bool,
+}
+
+/// Inspect original strings, embedded JSON and the decoded original transcript.
+/// Incomplete inspection is an error, never evidence of absent credentials.
+fn permission_error_strings(
+    value: &Value,
+    credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
+    code: Option<i64>,
+) -> Result<PermissionEvidence> {
+    fn truthy(value: &Value) -> bool {
+        match value {
+            Value::Null => false,
+            Value::Bool(value) => *value,
+            Value::Number(value) => value.as_f64() != Some(0.0),
+            Value::String(value) => !value.is_empty(),
+            Value::Array(value) => !value.is_empty(),
+            Value::Object(value) => !value.is_empty(),
+        }
+    }
+    fn visit(
+        value: &Value,
+        decode_depth: usize,
+        evidence: &mut PermissionEvidence,
+        credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
+        code: Option<i64>,
+    ) -> Result<()> {
         match value {
             Value::String(text) => {
-                strings.push(text.clone());
-                strings.extend(text.lines().map(str::to_owned));
-                if decode_depth < PERMISSION_JSON_DECODE_DEPTH
-                    && text.len() <= PERMISSION_JSON_MAX_BYTES
-                    && let Ok(decoded) = serde_json::from_str::<Value>(text)
-                {
-                    visit(&decoded, decode_depth + 1, strings);
+                evidence.strings.push(text.clone());
+                evidence.strings.extend(text.lines().map(str::to_owned));
+                if text.len() > PERMISSION_JSON_MAX_BYTES {
+                    return Err("probe credential inspection size limit".into());
+                }
+                // Plain messages (including "permission denied") are terminal
+                // text. A JSON-looking string must decode, even if malformed.
+                let json_candidate = text.trim_start().starts_with(['{', '[', '"']);
+                let decoded = serde_json::from_str::<Value>(text);
+                match decoded {
+                    Ok(decoded) => {
+                        if decode_depth >= PERMISSION_JSON_DECODE_DEPTH {
+                            return Err("probe credential inspection decode depth limit".into());
+                        }
+                        visit(
+                            &decoded,
+                            decode_depth + 1,
+                            evidence,
+                            credential_markers,
+                            code,
+                        )?;
+                    }
+                    Err(_) if json_candidate => {
+                        return Err("probe credential inspection JSON decode failure".into());
+                    }
+                    Err(_) => {
+                        // A plain multiline message may still contain a JSON
+                        // candidate on one line. Do not let its text prefix hide
+                        // escaped credentials or structured authentication flags.
+                        for line in text.lines().filter(|line| *line != text) {
+                            if line.trim_start().starts_with(['{', '[', '"']) {
+                                visit(
+                                    &Value::String(line.to_owned()),
+                                    decode_depth,
+                                    evidence,
+                                    credential_markers,
+                                    code,
+                                )?;
+                            }
+                        }
+                    }
                 }
             }
             Value::Array(values) => {
                 for value in values {
-                    visit(value, decode_depth, strings);
+                    visit(value, decode_depth, evidence, credential_markers, code)?;
                 }
             }
             Value::Object(values) => {
-                for value in values.values() {
-                    visit(value, decode_depth, strings);
+                for (key, value) in values {
+                    let key_lower = key.to_ascii_lowercase();
+                    let credential_key = key_lower.contains("auth")
+                        || rikyu_evals_core::principals::authentication_error(
+                            credential_markers,
+                            code,
+                            key,
+                        );
+                    let auth_status =
+                        matches!(key_lower.as_str(), "status" | "http_status" | "code")
+                            && matches!(value.as_f64(), Some(401.0 | 407.0));
+                    evidence.credential |= (credential_key && truthy(value)) || auth_status;
+                    visit(value, decode_depth, evidence, credential_markers, code)?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
-    let mut strings = Vec::new();
-    visit(value, 0, &mut strings);
+    let mut evidence = PermissionEvidence {
+        strings: Vec::new(),
+        credential: false,
+    };
     if let Some(content) = value.get("content").and_then(Value::as_array) {
         let texts: Vec<_> = content
             .iter()
             .filter(|block| block["type"] == "text")
             .filter_map(|block| block.get("text").and_then(Value::as_str))
             .collect();
-        strings.push(texts.join("\n"));
+        // This exact transcript is an additional source, including embedded JSON.
+        // Never assemble arbitrary harvested leaves into synthetic messages.
+        visit(
+            &Value::String(texts.join("\n")),
+            0,
+            &mut evidence,
+            credential_markers,
+            code,
+        )?;
     }
-    strings
+    visit(value, 0, &mut evidence, credential_markers, code)?;
+    Ok(evidence)
 }
 
 fn permission_response(
     status: Option<u16>,
-    response: std::result::Result<Value, Option<ErrorData>>,
+    response: std::result::Result<Value, Option<Value>>,
     markers: &[rikyu_evals_core::principals::DenialMarker],
     credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
 ) -> Result<PermissionReply> {
@@ -466,13 +574,16 @@ fn permission_response(
             let code = normalized.value.get("code").and_then(Value::as_i64);
             (code, value)
         }
-        Err(Some(error)) => (Some(error.code.0 as i64), serde_json::to_value(error)?),
+        Err(Some(error)) => (error.get("code").and_then(Value::as_i64), error),
         Err(None) => return Err("probe transport or protocol failure".into()),
     };
-    let messages = permission_error_strings(&value);
-    if messages.iter().any(|message| {
-        rikyu_evals_core::principals::authentication_error(credential_markers, code, message)
-    }) {
+    let evidence = permission_error_strings(&value, credential_markers, code)?;
+    let messages = evidence.strings;
+    if evidence.credential
+        || messages.iter().any(|message| {
+            rikyu_evals_core::principals::authentication_error(credential_markers, code, message)
+        })
+    {
         return Err("probe authentication error".into());
     }
     if messages.iter().any(|message| {
