@@ -40,6 +40,14 @@ pub struct Assessment {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer_evidence: Option<AnswerEvidence>,
 }
+impl Assessment {
+    /// Evidence loss must not be absorbed by a cell's allowed failure rate.
+    pub fn answer_evidence_incomplete(&self) -> bool {
+        self.incomplete_evidence
+            .iter()
+            .any(|reason| reason == "answer evidence stale")
+    }
+}
 pub const REASON_CODES: &[&str] = &[
     "pass",
     "answer_forbidden",
@@ -557,9 +565,23 @@ pub fn score(
                 .push("answer evidence stale".into());
         }
         if let Some(evidence) = evidence {
-            answer_forbidden = crate::answer::forbidden(rules, &evidence);
+            if evidence.is_blank == Some(true)
+                && !result
+                    .incomplete_evidence
+                    .iter()
+                    .any(|s| s == "no final text")
+            {
+                result.incomplete_evidence.push("no final text".into());
+            }
+            if evidence.is_blank != Some(true) {
+                answer_forbidden = crate::answer::forbidden(rules, &evidence);
+            }
             result.answer_evidence = Some(evidence);
         }
+    } else if case.answer.is_some() {
+        result
+            .incomplete_evidence
+            .push("answer evidence stale".into());
     }
     result.reasons.extend(answer_forbidden.iter().cloned());
     if result.forbid_hits > 0 {

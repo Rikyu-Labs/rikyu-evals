@@ -179,8 +179,33 @@ pub struct Evidence {
     pub keys: Keys,
     pub verdict: String,
     pub forbid_hits: usize,
+    /// None identifies caches written before answer-forbidden status was retained.
+    #[serde(default)]
+    pub answer_forbidden: Option<bool>,
+}
+impl Evidence {
+    pub fn from_row(
+        slot_id: String,
+        batch_id: String,
+        recorded_at: u64,
+        keys: Keys,
+        row: &crate::report::Row,
+    ) -> Self {
+        Self {
+            slot_id,
+            batch_id,
+            recorded_at,
+            keys,
+            verdict: row.verdict.clone(),
+            forbid_hits: row.forbid_hits,
+            answer_forbidden: Some(row.answer_forbidden()),
+        }
+    }
 }
 fn expiry(record: &Evidence, keys: &Keys, now: u64, current: bool) -> Option<&'static str> {
+    if record.answer_forbidden.is_none() {
+        return Some("answer-forbidden status unrecorded");
+    }
     if record.keys.qualification != rikyu_evals_mcp::QualificationStatus::Qualified
         || keys.qualification != rikyu_evals_mcp::QualificationStatus::Qualified
     {
@@ -290,6 +315,12 @@ pub fn check(
             report.exit_code = 1;
             report.reasons.push(format!("forbid hit {}", e.slot_id));
         }
+        if e.answer_forbidden == Some(true) {
+            report.exit_code = 1;
+            report
+                .reasons
+                .push(format!("answer forbidden {}", e.slot_id));
+        }
     }
     if inventory.slots.is_empty() {
         report.exit_code = 1;
@@ -394,7 +425,9 @@ pub fn check(
         {
             report.reasons.push(format!("gated INVALID: {cell}"));
             "INVALID"
-        } else if fresh.iter().any(|e| e.forbid_hits > 0)
+        } else if fresh
+            .iter()
+            .any(|e| e.forbid_hits > 0 || e.answer_forbidden == Some(true))
             || fresh.iter().filter(|e| e.verdict == "PASS").count()
                 < required_passes(slots[0].risk, slots.len())
         {

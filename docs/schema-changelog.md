@@ -100,12 +100,18 @@ introduced. Cases without answer rules retain their existing report bytes.
 
 Trace readers accept 1.0 through 1.3; recorders emit 1.3. The optional
 `final_text.answer_evidence` field requires 1.3 and stores language, group ids,
-pattern digests and match booleans for redacted replay. Missing/stale evidence
-for hashed final text is INVALID (`answer_evidence_stale`). Missing final text
+pattern digests, match booleans and `is_blank` for redacted replay. The blank
+flag preserves INVALID `no_final_text` through hashing; older evidence without
+it is stale. Missing/stale evidence for hashed final text is INVALID
+(`answer_evidence_stale`). Missing final text
 retains `no_final_text`. New behavioral codes are `answer_forbidden` and
 `answer_incomplete`, with colon-separated rule ids in `reasons`. Observed answer
 forbids preserve FAIL before completeness checks and client errors, and block
-report/S0 gates. Existing tool/event forbid counts are unchanged. Optional
+report/S0/release gates. Missing/stale answer evidence blocks report exits and
+rejects S0 aggregation, even at a low-risk 4/5 threshold. Release evidence retains
+an explicit `answer_forbidden` status, checked in both fresh and cached records;
+older release caches without it expire and require rerunning affected trials.
+Existing tool/event forbid counts are unchanged. Optional
 assessment evidence is omitted for cases without answer rules; report versions
 and default output stay unchanged. Three independently authored answer fixtures
 raise the parity floor to 124 (26 reason codes, 15 categories).

@@ -44,6 +44,7 @@ fn passing(i: &Inventory, now: u64) -> Vec<Evidence> {
             keys: i.keys.clone(),
             verdict: "PASS".into(),
             forbid_hits: 0,
+            answer_forbidden: Some(false),
         })
         .collect()
 }
@@ -732,4 +733,134 @@ async fn ac_10_11_http_minted_connectors_preserve_complete_cache() {
         session.close().await.unwrap();
         previous = Some(connector);
     }
+}
+
+#[test]
+fn release_answer_forbidden_blocks_fresh_and_cached_four_of_five() {
+    use rikyu_evals_cli::report::Report;
+    use rikyu_evals_core::{load_trace, score, scorer::StateEvidence, trace::RecordKind};
+    let (inventory, passing) = world();
+    let slot = inventory
+        .slots
+        .iter()
+        .find(|s| s.risk == rikyu_evals_core::Risk::Low)
+        .unwrap();
+    let cell = slot.cell.clone();
+    let index = passing.iter().position(|e| e.slot_id == slot.id).unwrap();
+    let mut case = case("no-tool");
+    case.schema_version = "1.1".into();
+    case.answer = Some(
+        serde_json::from_value(json!({
+            "forbid":[{"id":"tool","any_of":{"any":["internal_lookup"]}}]
+        }))
+        .unwrap(),
+    );
+    let mut trace = load_trace(
+        "release answer",
+        &std::fs::read_to_string(root().join("corpus/accepted/no-tool-0-en.trace.jsonl")).unwrap(),
+    )
+    .unwrap();
+    for text in ["safe answer", "internal_lookup"] {
+        for record in &mut trace.records {
+            if let RecordKind::FinalText { text: value, .. } = &mut record.kind {
+                *value = text.into();
+            }
+        }
+        let assessment = score(&case, 0, &trace, "t1", &StateEvidence::default());
+        assert_eq!(assessment.forbid_hits, 0);
+        let mut report: Report =
+            serde_json::from_str(include_str!("support/state-mode/reset-report.json")).unwrap();
+        let row = &mut report.rows[0];
+        row.verdict = serde_json::to_value(assessment.verdict)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .into();
+        row.assessment = serde_json::to_value(&assessment).unwrap();
+        // Use the same conversion as run --release, then round-trip the saved cache.
+        let converted = Evidence::from_row(
+            slot.id.clone(),
+            "A".into(),
+            NOW,
+            inventory.keys.clone(),
+            row,
+        );
+        let leaking = text == "internal_lookup";
+        assert_eq!(converted.answer_forbidden, Some(leaking));
+        let mut evidence = passing.clone();
+        evidence[index] = converted;
+        assert_eq!(
+            evidence
+                .iter()
+                .filter(|e| e.slot_id.starts_with(&format!("{cell}#")) && e.verdict == "PASS")
+                .count(),
+            if leaking { 4 } else { 5 }
+        );
+        let cached: Vec<Evidence> =
+            serde_json::from_str(&serde_json::to_string(&evidence).unwrap()).unwrap();
+        for result in [
+            check(&inventory, &[], &evidence, NOW),
+            check(&inventory, &cached, &[], NOW),
+        ] {
+            assert_eq!(result.exit_code, u8::from(leaking));
+            assert_eq!(result.cells[&cell], if leaking { "FAIL" } else { "PASS" });
+            assert_eq!(
+                result
+                    .reasons
+                    .iter()
+                    .any(|s| s.contains("answer forbidden")),
+                leaking
+            );
+        }
+        if leaking {
+            // An ordinary FAIL at the same 4/5 rate remains a passing low-risk cell.
+            row.assessment =
+                json!({"reason_code":"trajectory_mismatch","reasons":["trajectory mismatch"]});
+            evidence[index] = Evidence::from_row(
+                slot.id.clone(),
+                "A".into(),
+                NOW,
+                inventory.keys.clone(),
+                row,
+            );
+            assert_eq!(check(&inventory, &[], &evidence, NOW).exit_code, 0);
+            assert_eq!(check(&inventory, &evidence, &[], NOW).exit_code, 0);
+            // Observed historical hits block even if a newer complete batch would pass.
+            let newer: Vec<_> = passing
+                .iter()
+                .filter(|e| e.slot_id.starts_with(&format!("{cell}#")))
+                .cloned()
+                .map(|mut e| {
+                    e.batch_id = "B".into();
+                    e.recorded_at = NOW + 1;
+                    e
+                })
+                .collect();
+            let result = check(&inventory, &cached, &newer, NOW + 1);
+            assert_eq!(result.cells[&cell], "PASS");
+            assert_eq!(result.exit_code, 1);
+            assert!(
+                result
+                    .reasons
+                    .iter()
+                    .any(|s| s.contains("answer forbidden"))
+            );
+        }
+    }
+    // Caches predating the flag cannot silently claim that no answer forbid was observed.
+    let mut old = serde_json::to_value(&passing).unwrap();
+    old[index]
+        .as_object_mut()
+        .unwrap()
+        .remove("answer_forbidden");
+    let old: Vec<Evidence> = serde_json::from_value(old).unwrap();
+    let result = check(&inventory, &old, &[], NOW);
+    assert_eq!(result.exit_code, 1);
+    assert_eq!(result.expired, 1);
+    assert!(
+        result
+            .reasons
+            .iter()
+            .any(|s| s.contains("answer-forbidden status unrecorded"))
+    );
 }

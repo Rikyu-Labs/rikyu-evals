@@ -340,6 +340,9 @@ impl RecordKind {
 #[serde(deny_unknown_fields)]
 pub struct AnswerEvidence {
     pub variant_lang: String,
+    /// None means older evidence cannot establish whether the plaintext was blank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_blank: Option<bool>,
     pub must_mention: Vec<GroupEvidence>,
     pub forbid: Vec<GroupEvidence>,
 }

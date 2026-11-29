@@ -258,6 +258,7 @@ fn ac_01_4_nc_62_unqualified_cached_and_current_evidence_never_satisfy_release()
             keys: keys.clone(),
             verdict: "PASS".into(),
             forbid_hits: 0,
+            answer_forbidden: Some(false),
         })
         .collect();
     assert_eq!(check(&inventory, &good, &[], 100).exit_code, 0);
@@ -325,6 +326,7 @@ fn ac_01_4_nc_62_status_changes_digest_and_expires_cached_evidence() {
         keys,
         verdict: "PASS".into(),
         forbid_hits: 0,
+        answer_forbidden: Some(false),
     };
     inventory.keys.protocol_profile = after;
     let report = check(&inventory, &[evidence], &[], 100);

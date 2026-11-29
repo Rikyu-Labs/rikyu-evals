@@ -1086,16 +1086,13 @@ async fn release_check(run: &Run) -> Result<u8> {
                     clients += result.rows.iter().filter(|r| r.client.is_some()).count();
                     for row in result.rows {
                         if row.complete {
-                            current.push(release::Evidence {
-                                slot_id: format!("{cell}#{}", row.trial + 1),
-                                batch_id: run_id.clone(),
-                                recorded_at: SystemTime::now()
-                                    .duration_since(UNIX_EPOCH)?
-                                    .as_secs(),
-                                keys: inventory.keys.clone(),
-                                verdict: row.verdict,
-                                forbid_hits: row.forbid_hits,
-                            });
+                            current.push(release::Evidence::from_row(
+                                format!("{cell}#{}", row.trial + 1),
+                                run_id.clone(),
+                                SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+                                inventory.keys.clone(),
+                                &row,
+                            ));
                         }
                     }
                 }

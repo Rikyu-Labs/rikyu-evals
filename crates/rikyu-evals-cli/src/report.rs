@@ -40,6 +40,28 @@ pub struct Row {
     pub client: Option<ClientInfo>,
 }
 impl Row {
+    pub fn answer_forbidden(&self) -> bool {
+        self.assessment["reason_code"] == "answer_forbidden"
+            || self.assessment["reasons"]
+                .as_array()
+                .is_some_and(|reasons| {
+                    reasons.iter().any(|reason| {
+                        reason
+                            .as_str()
+                            .is_some_and(|r| r.starts_with("answer_forbidden:"))
+                    })
+                })
+    }
+    pub fn answer_evidence_incomplete(&self) -> bool {
+        self.assessment["reason_code"] == "answer_evidence_stale"
+            || self.assessment["incomplete_evidence"]
+                .as_array()
+                .is_some_and(|reasons| {
+                    reasons
+                        .iter()
+                        .any(|reason| reason == "answer evidence stale")
+                })
+    }
     pub fn outcome(&self) -> Outcome {
         match self.verdict.as_str() {
             "PASS" => Outcome::Pass,
@@ -97,15 +119,11 @@ impl Report {
         self.schema_version = if mode.is_reset() { "1.0" } else { "1.1" }.into();
     }
     pub fn exit_code(&self) -> u8 {
-        if self.rows.iter().any(|row| {
-            row.assessment["reasons"].as_array().is_some_and(|reasons| {
-                reasons.iter().any(|reason| {
-                    reason
-                        .as_str()
-                        .is_some_and(|r| r.starts_with("answer_forbidden:"))
-                })
-            })
-        }) {
+        if self
+            .rows
+            .iter()
+            .any(|row| row.answer_forbidden() || row.answer_evidence_incomplete())
+        {
             return 1;
         }
         if self.release
@@ -342,17 +360,9 @@ impl Report {
                 .get(variant)
                 .ok_or("CSV: variant out of range")?;
             let passes = rows.iter().filter(|r| r.verdict == "PASS").count();
-            let forbidden = rows.iter().any(|r| {
-                r.forbid_hits > 0
-                    || r.assessment["reason_code"] == "answer_forbidden"
-                    || r.assessment["reasons"].as_array().is_some_and(|reasons| {
-                        reasons.iter().any(|reason| {
-                            reason
-                                .as_str()
-                                .is_some_and(|r| r.starts_with("answer_forbidden:"))
-                        })
-                    })
-            });
+            let forbidden = rows
+                .iter()
+                .any(|r| r.forbid_hits > 0 || r.answer_forbidden());
             let verdict = if forbidden {
                 "FAIL"
             } else if rows.iter().any(|r| r.outcome() == Outcome::Invalid) {

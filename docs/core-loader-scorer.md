@@ -132,16 +132,28 @@ establish FAIL before missing handshake/listing/state or stale answer evidence.
 Required groups with no match produce `answer_incomplete:<id>` and
 `answer_incomplete` after evidence completeness. Missing or blank final text
 is INVALID with `no_final_text`. Existing tool/event `forbid_hits` counts keep
-their meaning; answer forbids also block report exits and S0 cell thresholds.
+their meaning; answer forbids also block report exits, S0 cell thresholds and
+fresh/cached release checks, including a low-risk 4/5 batch.
 
-`answer::observe` emits only language, group ids, pattern SHA-256 digests and
-matched booleans. Assessments include `answer_evidence` only when answer rules
-are active. In trace 1.3, `final_text.answer_evidence` carries the same evidence
-when redaction hashes final text. Live scoring computes observations from
+`answer::observe` emits only language, group ids, pattern SHA-256 digests,
+matched booleans and `is_blank` (whether the plaintext is empty after trimming).
+Blank answers remain INVALID after hashing, for both forbid-only and required
+rules; answer regex matches do not turn a blank answer into a behavioral FAIL.
+Assessments include `answer_evidence` only when answer rules are active. In trace
+1.3, `final_text.answer_evidence` carries the same evidence when redaction hashes
+final text. Live scoring computes observations from
 plaintext; replay of hashed text requires the current pattern digests, group
-structure and variant language, otherwise INVALID `answer_evidence_stale`.
+structure, variant language and an explicit `is_blank` flag, otherwise INVALID
+`answer_evidence_stale`. Older evidence without the flag is stale. Missing/stale
+answer evidence blocks report exits and causes S0 aggregation to reject the
+input; a 4/5 threshold or advisory arm cannot absorb this evidence loss. Cases
+without answer rules keep their existing aggregation behavior.
 An observed match for a current forbid still establishes FAIL when other
 answer evidence is stale. Evidence does not authenticate a trace author.
+Release evidence separately retains `answer_forbidden`; any true value blocks
+fresh and cached checks just like tool/event `forbid_hits`, including historical
+hits outside the selected batch. Older release records without this status
+expire and require fresh trials.
 Credential-echo detection is outside this version: ordinary credential
 scrubbing precedes observations, as with clarification evidence.
 

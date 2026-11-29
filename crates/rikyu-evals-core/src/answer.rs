@@ -34,6 +34,7 @@ pub fn observe(rules: &AnswerRules, lang: &str, text: &str) -> AnswerEvidence {
     };
     AnswerEvidence {
         variant_lang: lang.into(),
+        is_blank: Some(text.trim().is_empty()),
         must_mention: groups(&rules.must_mention, true),
         forbid: groups(&rules.forbid, false),
     }
@@ -77,6 +78,7 @@ pub fn complete(rules: &AnswerRules, lang: &str, evidence: &AnswerEvidence) -> b
             })
     };
     evidence.variant_lang == lang
+        && evidence.is_blank.is_some()
         && same(&expected.must_mention, &evidence.must_mention)
         && same(&expected.forbid, &evidence.forbid)
 }
