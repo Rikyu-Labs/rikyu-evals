@@ -1358,7 +1358,7 @@ fn recorder_state_mode_survives_transport_and_headless_handoff() {
         let recorder = Recorder::resume(&path, "mode").unwrap();
         recorder.set_attempts_observable(true).unwrap();
         let trace = recorder.trace().unwrap();
-        assert_eq!(trace.schema_version, "1.3");
+        assert_eq!(trace.schema_version, "1.4");
         assert_eq!(trace.state_mode(), mode);
         assert_eq!(recorder.live_trace().state_mode(), mode);
     }

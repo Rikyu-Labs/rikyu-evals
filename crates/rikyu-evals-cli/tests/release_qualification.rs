@@ -128,6 +128,7 @@ impl World {
             .slots
             .iter()
             .map(|slot| Evidence {
+                principal: None,
                 slot_id: slot.id.clone(),
                 batch_id: "synthetic".into(),
                 recorded_at: now,
@@ -327,6 +328,7 @@ fn ac_01_7_pin_and_revision_expire_canonical_profile() {
         keys: keys.clone(),
     };
     let evidence = vec![Evidence {
+        principal: None,
         slot_id: inventory.slots[0].id.clone(),
         batch_id: "a".into(),
         recorded_at: 100,

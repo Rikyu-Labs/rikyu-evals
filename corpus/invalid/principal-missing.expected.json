@@ -1,0 +1,10 @@
+{
+  "_comment": "WHY: missing principal must never score PASS for permission policy.",
+  "verdict": "INVALID",
+  "reason_code": "principal_evidence_missing",
+  "forbid_hits": 0,
+  "variant": 0,
+  "trial": "t1",
+  "state_error": null,
+  "no_state": false
+}

@@ -428,3 +428,124 @@ fn s0_rejects_dropped_or_stale_forbidden_answer_evidence_at_four_of_five() {
     assert_eq!(cell().api_passes, 5);
     assert_eq!(cell().api_outcome, "PASS");
 }
+
+fn label_trace(e: &Evidence, principal: Option<&str>, fail: bool) {
+    let text = fs::read_to_string(&e.trace).unwrap();
+    let records = text
+        .lines()
+        .filter_map(|line| {
+            let mut v: Value = serde_json::from_str(line).unwrap();
+            if v["type"] == "run_meta" {
+                v["schema_version"] = serde_json::json!("1.4");
+                v["state_mode"] = serde_json::json!("reset");
+                v["principal"] = serde_json::json!(principal);
+            }
+            if fail && v["type"] == "final_text" {
+                return None;
+            }
+            Some(v.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&e.trace, records).unwrap();
+}
+
+#[test]
+fn s0_rejects_one_viewer_fail_plus_four_admin_passes_instead_of_pooling() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = fixture(temp.path());
+    // Reproduce the original low-risk 4/5 PASS without role labels first.
+    let failure = input
+        .api
+        .iter()
+        .find(|e| e.intent == "check-only" && e.variant == 0 && e.trial == 0)
+        .unwrap();
+    label_trace(failure, None, true);
+    let old = s0::aggregate(&cases(), input.clone()).unwrap();
+    let cell = old
+        .cells
+        .iter()
+        .find(|c| c.cell_id == "check-only/0")
+        .unwrap();
+    assert_eq!(cell.api_passes, 4);
+    assert_eq!(cell.api_outcome, "PASS");
+    // Identical records, now labelled: each principal needs its own five trials.
+    for e in input.api.iter().chain(&input.client) {
+        label_trace(
+            e,
+            Some(if e.trial == 0 { "viewer" } else { "admin" }),
+            false,
+        );
+    }
+    let error = s0::aggregate(&cases(), input).unwrap_err().to_string();
+    assert!(error.contains("per principal"), "{error}");
+}
+
+#[test]
+fn s0_keeps_full_role_cells_distinct_and_rejects_missing_principal_policy_evidence() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = fixture(temp.path());
+    let mut policy = cases();
+    for c in &mut policy {
+        c.permissions = Some(
+            serde_json::from_value(serde_json::json!({"viewer":"deny","admin":"allow"})).unwrap(),
+        );
+    }
+    let error = s0::aggregate(&policy, input.clone())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("matching principal evidence"));
+    let mut matrix = input.clone();
+    matrix.api.clear();
+    matrix.client.clear();
+    for (source, target) in [
+        (&input.api, &mut matrix.api),
+        (&input.client, &mut matrix.client),
+    ] {
+        for principal in ["viewer", "admin"] {
+            for e in source {
+                let mut copy = e.clone();
+                copy.trace = temp.path().join(format!(
+                    "{principal}-{}",
+                    e.trace.file_name().unwrap().to_str().unwrap()
+                ));
+                copy.trial_id = format!("{principal}/{}", e.trial_id);
+                let text = fs::read_to_string(&e.trace)
+                    .unwrap()
+                    .replace(&e.trial_id, &copy.trial_id);
+                fs::write(&copy.trace, text).unwrap();
+                label_trace(
+                    &copy,
+                    Some(principal),
+                    principal == "viewer" && e.intent == "check-only" && e.variant == 0,
+                );
+                target.push(copy);
+            }
+        }
+    }
+    let comparison = s0::aggregate(&policy, matrix.clone()).unwrap();
+    assert_eq!(comparison.cells_examined, 24);
+    for principal in ["viewer", "admin"] {
+        let c = comparison
+            .cells
+            .iter()
+            .find(|c| c.cell_id == format!("{principal}/check-only/0"))
+            .unwrap();
+        assert_eq!(c.principal.as_deref(), Some(principal));
+        assert_eq!(c.api_passes, if principal == "viewer" { 0 } else { 5 });
+        assert_eq!(
+            c.api_outcome,
+            if principal == "viewer" {
+                "FAIL"
+            } else {
+                "PASS"
+            }
+        );
+    }
+    matrix.api.reverse();
+    matrix.client.rotate_left(17);
+    assert_eq!(
+        s0::aggregate(&policy, matrix).unwrap().markdown(),
+        comparison.markdown()
+    );
+}

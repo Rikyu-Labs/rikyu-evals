@@ -3,7 +3,7 @@ use crate::schema::{Snapshot, StateFailure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub const TRACE_SCHEMA_VERSION: &str = "1.3";
+pub const TRACE_SCHEMA_VERSION: &str = "1.4";
 
 /// The loader supplies reset for missing markers only in trace schemas before 1.2.
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -33,6 +33,7 @@ pub enum RecordKind {
         comment: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trace_key: Option<String>,
+        principal: Option<String>,
         run_id: String,
         profile_id: String,
         protocol_revision: String,
@@ -242,12 +243,41 @@ pub fn load_trace(file: &str, text: &str) -> Result<Trace, String> {
                 found_version = v.and_then(|v| v.as_str().map(str::to_owned));
             }
         }
-        if obj.contains_key("answer_evidence")
-            && found_version.as_deref().is_some_and(|v| v != "1.3")
-        {
+        let minor = found_version
+            .as_deref()
+            .and_then(|v| v.split_once('.'))
+            .and_then(|(_, minor)| minor.parse::<u32>().ok())
+            .unwrap_or_default();
+        if obj.contains_key("answer_evidence") && minor < 3 {
             return Err(format!(
                 "{file}: answer_evidence requires trace schema_version 1.3"
             ));
+        }
+        if obj.get("type").and_then(Value::as_str) == Some("run_meta") {
+            if minor >= 4 {
+                if !obj.contains_key("principal") {
+                    return Err(format!(
+                        "{file}: principal required from trace schema_version 1.4 (null for unlabelled runs)"
+                    ));
+                }
+                if let Some(p) = obj.get("principal").filter(|p| !p.is_null()) {
+                    let id = p
+                        .as_str()
+                        .ok_or("trace principal must be a label or null")?;
+                    if id.is_empty()
+                        || !id.bytes().all(|b| {
+                            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
+                        })
+                        || !id.as_bytes()[0].is_ascii_alphanumeric()
+                    {
+                        return Err(format!("{file}: invalid principal label"));
+                    }
+                }
+            } else if obj.contains_key("principal") {
+                return Err(format!(
+                    "{file}: principal requires trace schema_version 1.4"
+                ));
+            }
         }
         let seq = obj
             .remove("seq")
@@ -307,9 +337,29 @@ pub fn load_trace(file: &str, text: &str) -> Result<Trace, String> {
     })
 }
 fn version(file: &str, found: Option<&str>) -> Result<(), String> {
-    crate::loader::version_up_to(file, found, 3)
+    crate::loader::version_up_to(file, found, 4)
 }
 impl Trace {
+    pub fn principal(&self) -> Option<&str> {
+        self.records.iter().find_map(|r| match &r.kind {
+            RecordKind::RunMeta { principal, .. } => principal.as_deref(),
+            _ => None,
+        })
+    }
+    pub fn validate_principal(&self, case: &crate::Case) -> Result<(), String> {
+        if let Some(permissions) = &case.permissions {
+            match self.principal() {
+                Some(p) if permissions.contains_key(p) => (),
+                _ => {
+                    return Err(
+                        "permission-bearing case requires matching principal evidence".into(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn state_mode(&self) -> StateMode {
         self.records
             .iter()

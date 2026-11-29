@@ -8,7 +8,7 @@ use rmcp::{
     RoleClient, ServiceExt,
     model::*,
     service::{RunningService, RxJsonRpcMessage, TxJsonRpcMessage},
-    transport::{TokioChildProcess, Transport},
+    transport::Transport,
 };
 use serde_json::Value;
 use std::{
@@ -17,6 +17,9 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+mod json;
+pub(crate) mod raw;
 
 #[derive(Clone)]
 pub struct StdioServer {
@@ -56,13 +59,16 @@ impl StdioServer {
         let connection_id = recorder
             .as_ref()
             .map_or_else(|| format!("{run_id}/direct"), Recorder::connection_id);
-        let transport = TokioChildProcess::new(self.child_command(run_id)).map_err(unreachable)?;
+        let inspection = raw::Inspector::default();
+        let transport = raw::ChildTransport::spawn(self.child_command(run_id), inspection.clone())
+            .map_err(unreachable)?;
         let observer = ObservedTransport {
             inner: transport,
             recorder: recorder.clone(),
             connection_id: connection_id.clone(),
             handshake: Arc::default(),
             scope: None,
+            inspection,
         };
         let config = ClientConfig::new(
             ClientCapabilities::default(),
@@ -87,6 +93,12 @@ impl StdioServer {
 }
 fn unreachable(error: impl std::fmt::Display) -> Error {
     format!("server unreachable: {error}").into()
+}
+
+/// Raw successful values are used only for trajectory bindings, never exported by probes.
+pub enum PermissionReply {
+    Allowed(Value),
+    Denied,
 }
 
 pub struct Session {
@@ -134,6 +146,57 @@ impl Session {
                 .await?,
         )?)
     }
+    /// Only exact manifest-declared raw response shapes confirm a denial.
+    pub async fn permission_call(
+        &self,
+        name: &str,
+        args: Value,
+        markers: &[rikyu_evals_core::principals::DenialMarker],
+        credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
+    ) -> Result<PermissionReply> {
+        self.check_scope()?;
+        if let Some(scope) = &self.scope {
+            scope.lock().unwrap().post_status = None;
+        }
+        let arguments = args
+            .as_object()
+            .ok_or("tool arguments must be an object")?
+            .clone();
+        let inspection = raw::Inspection::new(markers, credential_markers);
+        let mut request = CallToolRequest::new(
+            CallToolRequestParams::new(name.to_owned()).with_arguments(arguments),
+        );
+        // Local-only extension: ObservedTransport associates the raw inspection with
+        // the SDK's actual request id before any bytes are sent.
+        request.extensions.insert(inspection.clone());
+        let result = tokio::time::timeout(self.timeout, async {
+            self.service
+                .send_request_with_option(
+                    ClientRequest::CallToolRequest(request),
+                    rmcp::service::PeerRequestOptions::with_timeout(self.timeout),
+                )
+                .await?
+                .await_response()
+                .await
+        })
+        .await;
+        let status = self
+            .scope
+            .as_ref()
+            .and_then(|s| s.lock().unwrap().post_status);
+        if status.is_some_and(|s| !(200..300).contains(&s)) {
+            return Err("probe HTTP failure".into());
+        }
+        match result {
+            Ok(Ok(ServerResult::CallToolResult(_))) | Ok(Err(rmcp::ServiceError::McpError(_))) => {}
+            _ => return Err("probe transport or protocol failure".into()),
+        }
+        // Never reconstruct evidence from an SDK value: unknown wire fields may
+        // already have been discarded. The raw reader classified it first.
+        let reply = inspection.take()?;
+        self.check_scope()?;
+        Ok(reply)
+    }
     pub async fn close(self) -> Result<()> {
         self.service.cancel().await?;
         if let Some(scope) = self.scope {
@@ -156,6 +219,7 @@ struct Handshake {
     t_result: u64,
 }
 struct ObservedTransport<T> {
+    inspection: raw::Inspector,
     scope: Option<Arc<Mutex<crate::http::Scope>>>,
     inner: T,
     recorder: Option<Recorder>,
@@ -169,6 +233,11 @@ impl<T: Transport<RoleClient>> Transport<RoleClient> for ObservedTransport<T> {
         item: TxJsonRpcMessage<RoleClient>,
     ) -> impl Future<Output = std::io::Result<()>> + Send + 'static {
         let value = serde_json::to_value(&item).unwrap();
+        if let JsonRpcMessage::Request(request) = &item
+            && let Some(inspection) = request.request.extensions().get::<raw::Inspection>()
+        {
+            self.inspection.register(value["id"].clone(), inspection);
+        }
         if value["method"] == "initialize" {
             let mut h = self.handshake.lock().unwrap();
             h.request = Some(value["params"].clone());
@@ -324,6 +393,7 @@ impl HttpServer {
             connection_id: connection_id.clone(),
             handshake: Arc::default(),
             scope: Some(scope.clone()),
+            inspection: scope.lock().unwrap().inspection.clone(),
         };
         let service = tokio::time::timeout(self.timeout, config.serve(observer))
             .await
@@ -354,5 +424,127 @@ impl StdioServer {
         let mut server = Self::new("");
         server.http = Some(HttpServer::new(url));
         server
+    }
+}
+
+/// Exact keys are checked on the raw Value, before SDK types can discard fields.
+fn exact_keys(value: &Value, keys: &[&str]) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.len() == keys.len() && keys.iter().all(|key| object.contains_key(*key))
+    })
+}
+
+fn denial_error(value: &Value, marker: &rikyu_evals_core::principals::DenialMarker) -> bool {
+    exact_keys(value, &["code", "message"])
+        && value["code"]
+            .as_i64()
+            .is_some_and(|code| marker.matches_code(code))
+        && value["message"]
+            .as_str()
+            .is_some_and(|message| marker.matches_message(message))
+}
+
+fn denial_tool(value: &Value, marker: &rikyu_evals_core::principals::DenialMarker) -> bool {
+    if value["isError"] != true
+        || !(exact_keys(value, &["content", "isError"])
+            || exact_keys(value, &["content", "isError", "structuredContent"]))
+    {
+        return false;
+    }
+    let Some(content) = value["content"].as_array() else {
+        return false;
+    };
+    content.len() == 1
+        && exact_keys(&content[0], &["type", "text"])
+        && content[0]["type"] == "text"
+        && content[0]["text"]
+            .as_str()
+            .is_some_and(|text| marker.matches_message(text))
+        && value
+            .get("structuredContent")
+            .is_none_or(|structured| denial_error(structured, marker))
+}
+
+/// This is the sole Denied path. Every part must match the SAME manifest marker.
+fn permission_response(
+    wire: &Value,
+    markers: &[rikyu_evals_core::principals::DenialMarker],
+    credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
+) -> Result<PermissionReply> {
+    if wire["jsonrpc"] == "2.0" {
+        if exact_keys(wire, &["jsonrpc", "id", "result"]) {
+            let result = &wire["result"];
+            if result.is_object() && result.get("isError").is_none_or(|flag| flag == false) {
+                return Ok(PermissionReply::Allowed(result.clone()));
+            }
+            if markers.iter().any(|marker| denial_tool(result, marker)) {
+                return Ok(PermissionReply::Denied);
+            }
+        } else if exact_keys(wire, &["jsonrpc", "id", "error"]) {
+            let error = &wire["error"];
+            if markers.iter().any(|marker| {
+                // data is optional, but its presence requires a declared exact shape.
+                if exact_keys(error, &["code", "message"]) {
+                    denial_error(error, marker)
+                } else if exact_keys(error, &["code", "message", "data"]) {
+                    error["code"]
+                        .as_i64()
+                        .is_some_and(|code| marker.matches_code(code))
+                        && error["message"]
+                            .as_str()
+                            .is_some_and(|message| marker.matches_message(message))
+                        && marker.matches_data(&error["data"])
+                } else {
+                    false
+                }
+            }) {
+                return Ok(PermissionReply::Denied);
+            }
+        }
+    }
+    // Diagnostics run only AFTER allowlist rejection and cannot affect Denied.
+    let code = wire["error"]["code"]
+        .as_i64()
+        .or_else(|| wire["result"]["structuredContent"]["code"].as_i64());
+    if credential_diagnostic(wire, credential_markers, code, 0) {
+        Err("probe credential error".into())
+    } else {
+        Err("probe unrecognised error".into())
+    }
+}
+
+/// Bounded best-effort diagnostics, including embedded strings. No denial candidates.
+fn credential_diagnostic(
+    value: &Value,
+    markers: &[rikyu_evals_core::principals::CredentialMarker],
+    code: Option<i64>,
+    depth: usize,
+) -> bool {
+    use rikyu_evals_core::principals::authentication_error;
+    match value {
+        Value::String(text) => {
+            authentication_error(markers, code, text)
+                || text
+                    .lines()
+                    .any(|line| authentication_error(markers, code, line))
+                || (depth < 4
+                    && text.len() <= 64 * 1024
+                    && json::from_slice(text.as_bytes()).is_ok_and(|decoded| {
+                        credential_diagnostic(&decoded, markers, code, depth + 1)
+                    }))
+        }
+        Value::Array(values) => values
+            .iter()
+            .any(|v| credential_diagnostic(v, markers, code, depth)),
+        Value::Object(values) => values.iter().any(|(key, value)| {
+            let key_lower = key.to_ascii_lowercase();
+            key_lower.contains("auth")
+                || key_lower.contains("jwt")
+                || authentication_error(markers, code, key)
+                || (matches!(key_lower.as_str(), "status" | "http_status" | "code")
+                    && matches!(value.as_f64(), Some(401.0 | 407.0)))
+                || credential_diagnostic(value, markers, code, depth)
+        }),
+        _ => false,
     }
 }

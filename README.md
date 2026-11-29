@@ -46,6 +46,20 @@ Each cell of the result is PASS, FAIL or INVALID for one case on one model or cl
   <img alt="Results table: twelve intent variants, API and client arms, all 5/5 PASS and in agreement" src="docs/assets/landing-results-light.png" width="860">
 </picture>
 
+## Optional role permissions
+
+For servers that enforce role permissions, use a separate principal manifest and
+case-level allow/deny expectations. `rikyu-evals probe` calls accepted tools directly
+without a model and writes a role × case PASS/FAIL/INVALID grid plus CSV. Write tools
+require `--allow-write-probe`; review state mode and use isolated resources.
+Assistant role matrices require explicit `--principal-matrix`; the default uses one
+principal. Existing runs without principals keep their report format and behavior.
+See [principals and permission probes](docs/principals.md) and the
+[two-role synthetic example](examples/principals/README.md).
+Denial requires a manifest error marker without credential evidence; HTTP failures remain INVALID.
+Trace 1.4 preserves principal identity for offline scoring and S0. Release rejects
+permission cases and principal evidence until a release contract for roles exists.
+
 ## Status and installation
 
 The toolkit is open source under the [MIT license](LICENSE). Prebuilt binaries come with the first public release; until then, build from source (Rust with edition 2024 support):
@@ -131,7 +145,7 @@ processes. HTTP(S) runs refuse these ambient CA overrides by design. Build
 first, then run `./target/debug/rikyu-evals` directly (or use
 `$CARGO_TARGET_DIR/debug/rikyu-evals` with a custom target directory).
 
-Expect 70 initial requests / 560 maximum requests in the plan, six covered tools, and 124 parity fixtures with no mismatches. These checks do not execute the plan.
+Expect 70 initial requests / 560 maximum requests in the plan, six covered tools, and 125 parity fixtures with no mismatches. These checks do not execute the plan.
 
 ## Concepts
 

@@ -74,6 +74,23 @@ impl Recorder {
         attempts_observable: bool,
         state_mode: StateMode,
     ) -> Result<Self> {
+        Self::create_with_principal(
+            directory,
+            run_id,
+            permission_mode,
+            attempts_observable,
+            state_mode,
+            None,
+        )
+    }
+    pub fn create_with_principal(
+        directory: &Path,
+        run_id: &str,
+        permission_mode: &str,
+        attempts_observable: bool,
+        state_mode: StateMode,
+        principal: Option<&str>,
+    ) -> Result<Self> {
         validate_run_id(run_id)?;
         protect_environment();
         std::fs::create_dir_all(directory)?;
@@ -107,6 +124,7 @@ impl Recorder {
         recorder.append(RecordKind::RunMeta {
             comment: Some("WHY: eval-only stdio evidence; rmcp 3.9.0, initialize-v1".into()),
             trace_key: Some(hex),
+            principal: principal.map(str::to_owned),
             run_id: run_id.into(),
             profile_id: profile.profile_id,
             protocol_revision: crate::PROTOCOL_REVISION.to_string(),

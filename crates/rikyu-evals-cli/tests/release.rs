@@ -38,6 +38,7 @@ fn passing(i: &Inventory, now: u64) -> Vec<Evidence> {
     i.slots
         .iter()
         .map(|s| Evidence {
+            principal: None,
             slot_id: s.id.clone(),
             batch_id: "A".into(),
             recorded_at: now,
@@ -863,4 +864,55 @@ fn release_answer_forbidden_blocks_fresh_and_cached_four_of_five() {
             .iter()
             .any(|s| s.contains("answer-forbidden status unrecorded"))
     );
+}
+
+#[test]
+fn release_rejects_permission_policy_and_all_principal_evidence() {
+    let (inventory_control, evidence) = world();
+    assert_eq!(check(&inventory_control, &evidence, &[], NOW).exit_code, 0);
+    let mut c = case("no-tool");
+    c.permissions = Some(serde_json::from_value(json!({"viewer":"deny","admin":"allow"})).unwrap());
+    let error = inventory(&[c], &config(), inventory_control.keys.clone())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("release rejects permission-bearing cases"));
+    let mut report: rikyu_evals_cli::report::Report =
+        serde_json::from_str(include_str!("support/state-mode/reset-report.json")).unwrap();
+    for source in ["row", "assessment"] {
+        let row = &mut report.rows[0];
+        row.principal = (source == "row").then(|| "viewer".into());
+        row.assessment["principal"] = json!("viewer");
+        let converted = Evidence::from_row(
+            evidence[0].slot_id.clone(),
+            "A".into(),
+            NOW,
+            inventory_control.keys.clone(),
+            row,
+        );
+        assert_eq!(converted.principal.as_deref(), Some("viewer"));
+        let round_trip: Evidence =
+            serde_json::from_str(&serde_json::to_string(&converted).unwrap()).unwrap();
+        assert_eq!(
+            check(&inventory_control, &[], &[round_trip], NOW).exit_code,
+            2
+        );
+    }
+    for cached in [true, false] {
+        let mut roles = evidence.clone();
+        roles[0].principal = Some("viewer".into());
+        let report = if cached {
+            check(&inventory_control, &roles, &[], NOW)
+        } else {
+            check(&inventory_control, &[], &roles, NOW)
+        };
+        assert_eq!(report.exit_code, 2);
+        assert_eq!(report.fresh, 0);
+        assert!(report.to_run.is_empty());
+        assert!(
+            report
+                .reasons
+                .iter()
+                .any(|r| r.contains("release does not support principal evidence"))
+        );
+    }
 }

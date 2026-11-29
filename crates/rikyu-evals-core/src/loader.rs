@@ -33,11 +33,22 @@ fn decode_up_to<T: DeserializeOwned>(file: &str, text: &str, max_minor: u32) -> 
         raw.get("schema_version").and_then(Value::as_str),
         max_minor,
     )?;
-    if max_minor == 1
+    if max_minor >= 1
         && raw.get("answer").is_some()
         && raw.get("schema_version").and_then(Value::as_str) == Some("1.0")
     {
         return Err(format!("{file}: answer requires case schema_version 1.1"));
+    }
+    if max_minor >= 2
+        && raw.get("permissions").is_some()
+        && !matches!(
+            raw.get("schema_version").and_then(Value::as_str),
+            Some("1.2")
+        )
+    {
+        return Err(format!(
+            "{file}: permissions requires case schema_version 1.2"
+        ));
     }
     raw_shapes(&raw).map_err(|e| format!("{file}: {e}"))?;
     serde_json::from_value(raw).map_err(|e| format!("{file}: {e}"))
@@ -61,7 +72,7 @@ fn raw_shapes(v: &Value) -> Result<(), String> {
                     .map_err(|_| format!("retry_match: unknown value {retry}"))?;
             }
             for (key, value) in m {
-                if key != "value" && key != "seed" {
+                if key != "value" && key != "seed" && key != "permissions" {
                     raw_shapes(value)?;
                 }
             }
@@ -142,7 +153,7 @@ pub fn load_case(
     ontology: &Ontology,
     fixtures: &FixtureFile,
 ) -> Result<Case, String> {
-    let mut case: Case = decode_up_to(file, text, 1)?;
+    let mut case: Case = decode_up_to(file, text, 2)?;
     validate_case(&mut case, ontology, fixtures).map_err(|e| format!("{file}: {e}"))?;
     Ok(case)
 }

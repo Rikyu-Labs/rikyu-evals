@@ -26,6 +26,8 @@ pub struct ForbidHit {
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Assessment {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub principal: Option<String>,
     pub verdict: Outcome,
     pub reason_code: String,
     pub reasons: Vec<String>,
@@ -50,6 +52,7 @@ impl Assessment {
 }
 pub const REASON_CODES: &[&str] = &[
     "pass",
+    "principal_evidence_missing",
     "answer_forbidden",
     "answer_incomplete",
     "answer_evidence_stale",
@@ -474,6 +477,7 @@ pub fn score(
     });
     let bindings = Bindings::with_trace_key(key);
     let mut result = Assessment {
+        principal: trace.principal().map(str::to_owned),
         verdict: Outcome::Pass,
         reason_code: "pass".into(),
         reasons: Vec::new(),
@@ -508,6 +512,13 @@ pub fn score(
             .map(|c| c.seq)
             .collect(),
     };
+    if let Err(reason) = trace.validate_principal(case) {
+        result.verdict = Outcome::Invalid;
+        result.reason_code = "principal_evidence_missing".into();
+        result.reasons.push(reason.clone());
+        result.incomplete_evidence.push(reason);
+        return result;
+    }
     // MUTATION_POINT: forbid evaluation must remain before the completeness return.
     for (i, f) in case.forbid.iter().enumerate() {
         let records = forbid_matches(f, &calls, trace, trial, &bindings);

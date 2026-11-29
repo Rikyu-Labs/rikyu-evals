@@ -8,6 +8,7 @@ Start with the [user guide](../README.md), [first-run guide](first-run-guide.md)
 - [Core loader and scorer](core-loader-scorer.md)
 - [Read-only MCP server](mcp-server.md): Claude Code/Cursor setup, tools, confinement and limits.
 - [MCP stdio sandbox](mcp-stdio-sandbox.md)
+- [Principals and permission probes](principals.md)
 - [Providers and headless clients](providers-cli-headless.md)
 - [Dependencies](dependencies.md)
 - [Schema changelog](schema-changelog.md)

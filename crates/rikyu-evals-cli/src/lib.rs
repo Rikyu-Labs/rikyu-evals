@@ -20,3 +20,6 @@ pub mod pilot_report;
 
 pub mod mcp;
 pub mod operations;
+
+pub mod principals;
+pub mod probe;

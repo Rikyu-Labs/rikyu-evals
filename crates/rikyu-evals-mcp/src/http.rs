@@ -33,6 +33,8 @@ fn empty(status: u16) -> Response<Body> {
 pub(crate) struct Scope {
     pub connection: String,
     pub failure: Option<String>,
+    pub post_status: Option<u16>,
+    pub(crate) inspection: crate::adapter::raw::Inspector,
     recorder: Option<Recorder>,
     closed: bool,
     bound: bool,
@@ -42,6 +44,8 @@ impl Scope {
     pub fn new(recorder: Option<Recorder>, run: &str) -> Self {
         Self {
             failure: None,
+            post_status: None,
+            inspection: crate::adapter::raw::Inspector::default(),
             connection: recorder
                 .as_ref()
                 .map_or_else(|| format!("{run}/direct"), Recorder::connection_id),
@@ -313,6 +317,7 @@ pub(crate) async fn connector(
                                 }
                                 let has_session = request.headers().contains_key("mcp-session-id");
                                 let delete = request.method() == http::Method::DELETE;
+                                let post = request.method() == http::Method::POST;
                                 request.headers_mut().remove(http::header::HOST);
                                 for (name, value) in &headers {
                                     request.headers_mut().insert(name.clone(), value.clone());
@@ -351,6 +356,10 @@ pub(crate) async fn connector(
                                                 .into(),
                                         );
                                     }
+                                    if post {
+                                        scope.lock().unwrap().post_status =
+                                            Some(response.status().as_u16());
+                                    }
                                     scope.lock().unwrap().response(
                                         response.status(),
                                         has_session,
@@ -359,7 +368,25 @@ pub(crate) async fn connector(
                                     )?;
                                     let mut builder = Response::builder().status(response.status());
                                     *builder.headers_mut().unwrap() = response.headers().clone();
+                                    let framing =
+                                        if response.headers().get("content-type").is_some_and(|v| {
+                                            v.as_bytes().starts_with(b"text/event-stream")
+                                        }) {
+                                            crate::adapter::raw::Framing::Sse
+                                        } else {
+                                            crate::adapter::raw::Framing::Json
+                                        };
+                                    let mut tap = crate::adapter::raw::WireTap::new(
+                                        scope.lock().unwrap().inspection.clone(),
+                                        framing,
+                                    );
                                     let body = reqwest::Body::from(response)
+                                        .map_frame(move |frame| {
+                                            if let Some(bytes) = frame.data_ref() {
+                                                tap.feed(bytes);
+                                            }
+                                            frame
+                                        })
                                         .map_err(|e| -> crate::Error { Box::new(e) })
                                         .boxed();
                                     Ok::<_, crate::Error>(builder.body(body)?)

@@ -107,6 +107,8 @@ pub struct Case {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<AnswerRules>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<BTreeMap<String, crate::principals::Permission>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_error_policy: Option<ErrorPolicy>,
     #[serde(skip)]
     pub policy_source: PolicySource,

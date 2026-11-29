@@ -257,6 +257,7 @@ fn ac_01_5_nc_65_swapped_ca_expires_evidence_as_trust_policy_changed() {
         .slots
         .iter()
         .map(|s| Evidence {
+            principal: None,
             slot_id: s.id.clone(),
             batch_id: "complete".into(),
             recorded_at: 100,

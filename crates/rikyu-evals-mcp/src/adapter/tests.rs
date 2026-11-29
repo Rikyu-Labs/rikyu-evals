@@ -52,6 +52,7 @@ async fn seam_10_fixture_conversation_forwarded_unchanged() {
         .collect();
     let sent = Arc::default();
     let mut observed = ObservedTransport {
+        inspection: raw::Inspector::default(),
         scope: None,
         inner: FixtureTransport {
             sent: Arc::clone(&sent),
@@ -102,4 +103,55 @@ fn ac_01_2_http_profile_transport_mismatch() {
     );
     assert!(stdio.validate_transport("streamable-http").is_err());
     assert_eq!(&http.handshake_rule[..4], &stdio.handshake_rule);
+}
+
+#[test]
+fn permission_invalid_diagnostics_do_not_control_the_allowlist() {
+    use rikyu_evals_core::principals::Principals;
+    let manifest = Principals::load(
+        r#"
+schema_version: '1.0'
+principals: []
+denial_markers:
+  - code: -32001
+    message_regex: 'permission denied'
+    data_shape: {token: 'expired'}
+credential_markers:
+  - message_regex: '^permission denied$'
+"#,
+    )
+    .unwrap();
+    // Even a configured credential marker does not veto an exact declared denial.
+    let wire = json!({"jsonrpc":"2.0", "id":7, "error":{
+        "code":-32001, "message":"permission denied", "data":{"token":"expired"}
+    }});
+    assert!(matches!(
+        permission_response(
+            &wire,
+            &manifest.denial_markers,
+            &manifest.credential_markers
+        ),
+        Ok(PermissionReply::Denied)
+    ));
+    for (error, diagnostic) in [
+        (json!({"message":"invalid token"}), "credential"),
+        (
+            json!({"message":"business validation failed"}),
+            "unrecognised",
+        ),
+        (json!({"data":r#"{"jwt":"re\u0076oked"}"#}), "credential"),
+    ] {
+        let wire = json!({"jsonrpc":"2.0", "id":7, "error":error});
+        assert!(
+            permission_response(
+                &wire,
+                &manifest.denial_markers,
+                &manifest.credential_markers
+            )
+            .err()
+            .unwrap()
+            .to_string()
+            .contains(diagnostic)
+        );
+    }
 }

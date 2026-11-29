@@ -41,6 +41,7 @@ enum Commands {
     Lint(LintArgs),
     Plan(Matrix),
     Run(Box<Run>),
+    Probe(Probe),
     Score(Score),
     Report(ReportArgs),
     PilotReport(rikyu_evals_cli::pilot_report::Flags),
@@ -90,6 +91,8 @@ struct SnapshotArgs {
 }
 #[derive(Args)]
 struct LintArgs {
+    #[arg(long)]
+    principals: Option<PathBuf>,
     #[command(flatten)]
     cases: Cases,
     #[arg(long, default_value = ".")]
@@ -97,6 +100,10 @@ struct LintArgs {
 }
 #[derive(Args)]
 struct Run {
+    #[arg(long)]
+    principals: Option<PathBuf>,
+    #[arg(long, requires = "principals")]
+    principal_matrix: bool,
     #[arg(long)]
     release: bool,
     /// State evidence policy for trials (release requires reset).
@@ -175,6 +182,28 @@ struct Run {
     max_client_runs: usize,
     #[arg(long, default_value_t = 120)]
     client_timeout: u64,
+}
+#[derive(Args)]
+struct Probe {
+    #[command(flatten)]
+    cases: Cases,
+    #[arg(long)]
+    principals: PathBuf,
+    #[arg(long)]
+    server_url: String,
+    #[arg(long)]
+    ca_file: Option<PathBuf>,
+    #[arg(long, value_enum, default_value = "reset")]
+    state_mode: rikyu_evals_cli::runner::StateMode,
+    #[arg(long)]
+    allow_write_probe: bool,
+    #[arg(long, default_value = "evals/reports/probe")]
+    output: PathBuf,
+    #[arg(long, default_value = "permission-probe", value_parser = parse_run_id)]
+    run_id: String,
+    /// Validate and show matrix dimensions without resolving credentials or connecting.
+    #[arg(long)]
+    plan: bool,
 }
 #[derive(Args)]
 struct Score {
@@ -379,7 +408,13 @@ async fn execute(cli: Cli) -> Result<u8> {
         }
         Commands::Lint(args) => {
             let (ontology, _) = policy(&args.cases)?;
-            let mut checks = rikyu_evals_core::coverage::lint(&cases(&args.cases)?, &ontology);
+            let cases = cases(&args.cases)?;
+            let manifest = rikyu_evals_cli::principals::load(args.principals.as_deref())?;
+            manifest.validate_cases(&cases)?;
+            for warning in rikyu_evals_cli::principals::lint(&manifest) {
+                println!("{warning}");
+            }
+            let mut checks = rikyu_evals_core::coverage::lint(&cases, &ontology);
             checks.push(rikyu_evals_core::coverage::names(&args.root)?);
             for c in &checks {
                 println!("{}", c.line());
@@ -390,7 +425,77 @@ async fn execute(cli: Cli) -> Result<u8> {
             print_plan(&matrix, false)?;
             Ok(0)
         }
+        Commands::Probe(args) => {
+            let manifest = rikyu_evals_cli::principals::load(Some(&args.principals))?;
+            if manifest.principals.is_empty() {
+                return Err("probe requires declared principals".into());
+            }
+            let mut selected = cases(&args.cases)?;
+            manifest.validate_cases(&selected)?;
+            selected.retain(|c| c.permissions.is_some());
+            let (ontology, _) = policy(&args.cases)?;
+            rikyu_evals_cli::probe::preflight(&selected, &ontology, args.allow_write_probe)?;
+            let count = selected
+                .len()
+                .checked_mul(manifest.principals.len())
+                .ok_or("plan overflow")?;
+            println!(
+                "permission probe: {} principals × {} cases = {count} cells; model requests: 0",
+                manifest.principals.len(),
+                selected.len()
+            );
+            if args.plan {
+                return Ok(0);
+            }
+            let trust = rikyu_evals_mcp::trust::TrustPolicy::from_ca_file(args.ca_file.as_deref())?;
+            rikyu_evals_mcp::trust::validate_url(&args.server_url)?;
+            let servers = rikyu_evals_cli::principals::resolve(&manifest, &args.principals)?
+                .into_iter()
+                .map(|(id, headers)| {
+                    Ok((
+                        id,
+                        rikyu_evals_cli::principals::server(&args.server_url, &headers, &trust)?,
+                    ))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let mut report = rikyu_evals_cli::probe::run(
+                &selected,
+                &ontology,
+                &servers,
+                &rikyu_evals_cli::probe::Config {
+                    run_id: args.run_id,
+                    directory: args.output.clone(),
+                    state_mode: args.state_mode,
+                    allow_write: args.allow_write_probe,
+                    denial_markers: manifest.denial_markers.clone(),
+                    credential_markers: manifest.credential_markers.clone(),
+                },
+            )
+            .await?;
+            report.trust = trust.record;
+            report.write(&args.output)?;
+            println!("{}", report.markdown());
+            Ok(report.exit_code())
+        }
         Commands::Run(mut run) => {
+            if run.release {
+                rikyu_evals_cli::release::validate_cases(&cases(&run.matrix.cases)?)?;
+                if run.principals.is_some() {
+                    return Err("release does not support principal evidence or configuration until a release contract for roles exists".into());
+                }
+            }
+            let manifest = rikyu_evals_cli::principals::load(run.principals.as_deref())?;
+            if !manifest.principals.is_empty()
+                && (run.server_url.is_none()
+                    || !run.server_header.is_empty()
+                    || !run.server_header_env.is_empty()
+                    || !run.server_header_file.is_empty())
+            {
+                return Err("principals require --server-url and cannot be combined with --server-header inputs".into());
+            }
+            if run.principal_matrix && manifest.principals.is_empty() {
+                return Err("--principal-matrix requires nonempty principals".into());
+            }
             if run.release && !run.state_mode.is_reset() {
                 return Err("--release requires --state-mode reset: release evidence 1.0 cannot bind alternate state policies or prove fixture isolation".into());
             }
@@ -490,6 +595,7 @@ async fn execute(cli: Cli) -> Result<u8> {
                 println!("partial: not releasable");
             }
             let mut cases = cases(&run.matrix.cases)?;
+            manifest.validate_cases(&cases)?;
             cases.retain(|c| {
                 run.case.as_ref().is_none_or(|id| &c.intent == id)
                     && run.only.as_ref().is_none_or(|id| &c.intent == id)
@@ -508,7 +614,7 @@ async fn execute(cli: Cli) -> Result<u8> {
                     ];
                 }
             }
-            let plan = if cases.is_empty() {
+            let mut plan = if cases.is_empty() {
                 Plan {
                     cases: 0,
                     variants: 0,
@@ -531,7 +637,26 @@ async fn execute(cli: Cli) -> Result<u8> {
                     run.matrix.max_turns,
                 )?
             };
+            let principal_count = if run.principal_matrix {
+                manifest.principals.len()
+            } else {
+                1
+            };
+            plan.planned_requests = plan
+                .planned_requests
+                .checked_mul(principal_count)
+                .ok_or("plan overflow")?;
+            plan.upper_bound_requests = plan
+                .upper_bound_requests
+                .checked_mul(principal_count)
+                .ok_or("plan overflow")?;
             println!("{}", serde_json::to_string_pretty(&plan)?);
+            if !manifest.principals.is_empty() {
+                println!(
+                    "principals selected: {principal_count}; planned trials: {}",
+                    plan.planned_requests
+                );
+            }
             if run.plan {
                 return Ok(0);
             }
@@ -558,91 +683,76 @@ async fn execute(cli: Cli) -> Result<u8> {
                 println!("{}", report.markdown());
                 return Ok(report.exit_code());
             }
-            let mut report = if run.client {
-                let version = run
-                    .client_version
-                    .ok_or("--client-version is required for client evidence")?;
-                run_headless(
-                    &cases,
-                    &HeadlessConfig {
-                        state_mode: run.state_mode,
-                        client_isolation: run.client_isolation,
-                        binary: run.claude_bin,
-                        sandbox: if run.server_url.is_some() {
-                            PathBuf::new()
-                        } else {
-                            sandbox(run.sandbox)?
-                        },
-                        http: run
-                            .server_url
-                            .as_ref()
-                            .map(|url| -> Result<_> {
-                                http_server(&run.server_header, url, &trust)
-                            })
-                            .transpose()?,
-                        directory: directory.clone(),
-                        run_id,
-                        permission_mode: run.permission_mode,
-                        client_version: version,
-                        client_model: run.client_model,
-                        client_tools: run.client_tools,
-                        date: format!(
-                            "unix:{}",
-                            SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()
-                        ),
-                        trials: run.matrix.trials,
-                        max_client_runs: run.max_client_runs,
-                        timeout: Duration::from_secs(run.client_timeout),
-                        gated: true,
-                    },
-                )
-                .await?
+            let mut principals: Vec<(Option<String>, Vec<String>)> = if manifest
+                .principals
+                .is_empty()
+            {
+                vec![(None, run.server_header.clone())]
             } else {
-                let providers = models(&run.matrix)?
+                rikyu_evals_cli::principals::resolve(&manifest, run.principals.as_ref().unwrap())?
                     .into_iter()
-                    .map(|m| Ok(Box::new(http_provider(&run, m)?) as Box<dyn Provider>))
-                    .collect::<Result<Vec<_>>>();
-                let providers = match providers {
-                    Ok(p) => p,
-                    Err(error) => {
-                        let mut report = Report::new(run_id, plan, false);
-                        report.set_state_mode(run.state_mode);
-                        report.qualification.status = qualification;
-                        report.pending = report.plan.planned_requests;
-                        report.partial = true;
-                        report.errors.push(scrub_text(&error.to_string()));
-                        report.write(&directory)?;
-                        println!("{}", report.markdown());
-                        return Ok(1);
-                    }
-                };
-                run_matrix(
-                    &cases,
-                    &providers,
-                    &RunConfig {
-                        run_id,
-                        directory: directory.clone(),
-                        server: match run.server_url {
-                            Some(url) => {
-                                let mut server = StdioServer::from_url(&url);
-                                server.http = Some(http_server(&run.server_header, &url, &trust)?);
-                                server
-                            }
-                            None => StdioServer::new(sandbox(run.sandbox)?),
-                        },
-                        trials: run.matrix.trials,
-                        max_turns: run.matrix.max_turns,
-                        max_tool_calls: run.max_tool_calls,
-                        max_calls: run.max_calls,
-                        release: false,
-                        state_mode: run.state_mode,
-                    },
-                )
-                .await?
+                    .map(|(id, headers)| (Some(id), headers))
+                    .collect()
             };
+            if !run.principal_matrix {
+                principals.truncate(1);
+            }
+            let mut report = Report::new(run_id.clone(), plan.clone(), false);
+            for (principal, headers) in principals {
+                let child_directory = principal.as_ref().map_or_else(
+                    || directory.clone(),
+                    |p| directory.join("principals").join(p),
+                );
+                let child_id = principal
+                    .as_ref()
+                    .map_or_else(|| run_id.clone(), |p| format!("{run_id}-{p}"));
+                let child_plan = Plan::new(
+                    cases.len(),
+                    cases.iter().map(|c| c.variants.len()).sum(),
+                    if run.client {
+                        1
+                    } else {
+                        models(&run.matrix)?.len()
+                    },
+                    run.matrix.trials,
+                    run.matrix.max_turns,
+                )?;
+                let mut child = assistant_run(
+                    &run,
+                    &cases,
+                    child_id,
+                    child_directory.clone(),
+                    child_plan,
+                    &headers,
+                    principal.clone(),
+                    &trust,
+                    qualification,
+                    run.max_calls.saturating_sub(report.requests),
+                    run.max_client_runs.saturating_sub(report.rows.len()),
+                )
+                .await?;
+                if principal.is_some() {
+                    child.schema_version = "1.2".into();
+                }
+                child.qualification.status = qualification;
+                child.trust = trust.record.clone();
+                if principal.is_none() {
+                    report = child;
+                    break;
+                }
+                child.write(&child_directory)?;
+                report.requests += child.requests;
+                report.pending += child.pending;
+                report.partial |= child.partial;
+                report.errors.extend(child.errors);
+                report.rows.extend(child.rows);
+            }
             report.set_state_mode(run.state_mode);
             report.qualification.status = qualification;
             report.trust = trust.record;
+            if !manifest.principals.is_empty() {
+                report.schema_version = "1.2".into();
+            }
             report.write(&directory)?;
             println!("{}", report.markdown());
             Ok(report.exit_code())
@@ -739,6 +849,105 @@ async fn execute(cli: Cli) -> Result<u8> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn assistant_run(
+    run: &Run,
+    cases: &[rikyu_evals_core::Case],
+    run_id: String,
+    directory: PathBuf,
+    plan: Plan,
+    headers: &[String],
+    principal: Option<String>,
+    trust: &rikyu_evals_mcp::trust::TrustPolicy,
+    qualification: rikyu_evals_mcp::QualificationStatus,
+    max_calls: usize,
+    max_client_runs: usize,
+) -> Result<Report> {
+    let report = if run.client {
+        let version = run
+            .client_version
+            .clone()
+            .ok_or("--client-version is required for client evidence")?;
+        run_headless(
+            cases,
+            &HeadlessConfig {
+                principal: principal.clone(),
+                state_mode: run.state_mode,
+                client_isolation: run.client_isolation,
+                binary: run.claude_bin.clone(),
+                sandbox: if run.server_url.is_some() {
+                    PathBuf::new()
+                } else {
+                    sandbox(run.sandbox.clone())?
+                },
+                http: run
+                    .server_url
+                    .as_ref()
+                    .map(|url| -> Result<_> { http_server(headers, url, trust) })
+                    .transpose()?,
+                directory: directory.clone(),
+                run_id,
+                permission_mode: run.permission_mode.clone(),
+                client_version: version,
+                client_model: run.client_model.clone(),
+                client_tools: run.client_tools.clone(),
+                date: format!(
+                    "unix:{}",
+                    SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs()
+                ),
+                trials: run.matrix.trials,
+                max_client_runs,
+                timeout: Duration::from_secs(run.client_timeout),
+                gated: true,
+            },
+        )
+        .await?
+    } else {
+        let providers = models(&run.matrix)?
+            .into_iter()
+            .map(|m| Ok(Box::new(http_provider(run, m)?) as Box<dyn Provider>))
+            .collect::<Result<Vec<_>>>();
+        let providers = match providers {
+            Ok(p) => p,
+            Err(error) => {
+                let mut report = Report::new(run_id, plan, false);
+                report.set_state_mode(run.state_mode);
+                report.qualification.status = qualification;
+                report.pending = report.plan.planned_requests;
+                report.partial = true;
+                report.errors.push(scrub_text(&error.to_string()));
+                return Ok(report);
+            }
+        };
+        run_matrix(
+            cases,
+            &providers,
+            &RunConfig {
+                principal: principal.clone(),
+                run_id,
+                directory: directory.clone(),
+                server: match &run.server_url {
+                    Some(url) => {
+                        let mut server = StdioServer::from_url(url);
+                        server.http = Some(http_server(headers, url, trust)?);
+                        server
+                    }
+                    None => StdioServer::new(sandbox(run.sandbox.clone())?),
+                },
+                trials: run.matrix.trials,
+                max_turns: run.matrix.max_turns,
+                max_tool_calls: run.max_tool_calls,
+                max_calls,
+                release: false,
+                state_mode: run.state_mode,
+            },
+        )
+        .await?
+    };
+
+    Ok(report)
+}
+
 // Both execution paths use the same HTTPS-or-loopback endpoint validation.
 fn http_provider(run: &Run, model: Model) -> Result<HttpProvider> {
     let is_openai = model.kind == rikyu_evals_cli::providers::Kind::OpenAi;
@@ -764,23 +973,14 @@ fn http_server(
     url: &str,
     trust: &rikyu_evals_mcp::trust::TrustPolicy,
 ) -> Result<rikyu_evals_mcp::adapter::HttpServer> {
-    let mut server = rikyu_evals_mcp::adapter::HttpServer::new(url);
-    for header in headers {
-        let (name, value) = header
-            .split_once(':')
-            .ok_or("server header must be NAME: VALUE")?;
-        server.headers.insert(
-            name.trim().parse::<reqwest::header::HeaderName>()?,
-            value.trim().parse()?,
-        );
-    }
-    server.trust = trust.clone();
-    Ok(server)
+    rikyu_evals_cli::principals::server(url, headers, trust)
 }
 
 async fn release_check(run: &Run) -> Result<u8> {
     use rikyu_evals_cli::release::{self, Keys, ReleaseConfig};
     use rikyu_evals_mcp::recorder::digest;
+    let cases = cases(&run.matrix.cases)?;
+    release::validate_cases(&cases)?;
     let config = ReleaseConfig::load(&std::fs::read_to_string(&run.release_config)?)?;
     let transport = if config.target.starts_with("http://") || config.target.starts_with("https://")
     {
@@ -808,7 +1008,6 @@ async fn release_check(run: &Run) -> Result<u8> {
         &typed_profile,
         run.protocol_profile.as_deref(),
     )?;
-    let cases = cases(&run.matrix.cases)?;
     let (_, fixtures) = policy(&run.matrix.cases)?;
     let trust = rikyu_evals_mcp::trust::TrustPolicy::from_ca_file(run.ca_file.as_deref())?;
     if transport == "streamable-http" {
@@ -923,6 +1122,7 @@ async fn release_check(run: &Run) -> Result<u8> {
                         &[selected],
                         &[Box::new(provider)],
                         &RunConfig {
+                            principal: None,
                             run_id: run_id.clone(),
                             directory: cell_dir,
                             server,
@@ -951,6 +1151,7 @@ async fn release_check(run: &Run) -> Result<u8> {
                     run_headless(
                         &[selected],
                         &HeadlessConfig {
+                            principal: None,
                             state_mode: run.state_mode,
                             client_isolation: run.client_isolation,
                             binary: run.claude_bin.clone(),

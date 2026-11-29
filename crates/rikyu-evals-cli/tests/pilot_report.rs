@@ -35,7 +35,7 @@ fn report(n: usize) -> Report {
         false,
     );
     for i in 0..n {
-        r.rows.push(Row { intent: format!("intent-{i}"), variant: 0, trial: i, trial_id: format!("trial-{i}"), model: "synthetic".into(), gated: false, risk: Risk::Low, verdict: "FAIL".into(), forbid_hits: 0,
+        r.rows.push(Row { principal: None, intent: format!("intent-{i}"), variant: 0, trial: i, trial_id: format!("trial-{i}"), model: "synthetic".into(), gated: false, risk: Risk::Low, verdict: "FAIL".into(), forbid_hits: 0,
             assessment: json!({"finding_text": format!("FINDING-TEXT-CHANNEL {KEY}"), "tool_result": format!("TOOL-RESULT-CHANNEL {KEY}"), "tool_argument": "TOOL-ARG-CHANNEL", "server_url": format!("https://SERVER-URL-CHANNEL.example/?token={QUERY}"), "header": "REQUEST-HEADER-CHANNEL"}), requests: json!(0), usage: Usage::default(), latency_ms: 0, complete: true, error: None, trace: "RAW-TRACE-CHANNEL".into(), client: None });
     }
     r

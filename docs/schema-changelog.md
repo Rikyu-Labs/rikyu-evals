@@ -120,3 +120,45 @@ raise the parity floor to 124 (26 reason codes, 15 categories).
 report schemas. It quotes fields with RFC 4180 CRLF records, neutralizes leading
 formula characters and exports only the documented columns with credential
 scrubbing. Default report rendering remains Markdown.
+
+## Case 1.2, principal manifest 1.0 and report 1.2 — 2026-11-29
+
+Case readers now accept 1.0 through 1.2. Optional `permissions` requires case 1.2
+and maps principal labels to `allow` or `deny`. Lint validates exact membership
+against a separate `--principals` manifest. The manifest is a closed 1.0 contract:
+`principals: [{id, headers_env | headers_file}]`; credentials stay outside core.
+Ontology and seed fixture versions are unchanged. See trace 1.4 below; release
+1.0 rejects role/permission evidence.
+
+Principal-aware reports declare 1.2 and add optional `rows[].principal` plus labels
+in cell/intent summaries. More than one exercised principal adds `principal_grid`
+to JSON and a Markdown grid; one or zero principals omit the grid. The new `probe`
+command emits deterministic case-level permission assessments (`permission_leak`,
+`permission_overblock`, `permission_unavailable`) with structural observations.
+These codes belong to permission assessments, separate from trajectory scoring.
+Probe reports contain no raw tool payloads or credentials. CSV reuses the existing
+exporter and appends a principal column only for principal-aware rows. All legacy
+report fields and output bytes remain unchanged when principals are absent.
+See [principals](principals.md) for denial, state and write-probe semantics.
+
+## Trace 1.4 and permission evidence hardening — 2026-11-29
+
+Trace readers accept 1.0–1.4. New writers require `run_meta.principal`, either a
+manifest label or explicit null; 1.0–1.3 traces have no principal and reject that
+field. Offline scoring retains the label and makes missing/unknown identity for
+permission-bearing cases INVALID (`principal_evidence_missing`). S0 groups by
+principal/intent/variant with five trials per role per side per cell, and rejects
+incomplete role batches. Legacy unlabelled report bytes are unchanged.
+
+Principal manifest 1.0 adds optional `denial_markers` with required full-message
+`message_regex`, optional integer `code` and optional `data_shape` (exact RPC data
+keys mapped to full-value regexes for strings/numbers). Constraints within a marker
+AND, markers OR. The default is empty. Denied requires an exact raw JSON-RPC error
+or single-text-block tool-error shape; extra keys, undeclared data and duplicate
+JSON members are INVALID. See [the allowlist invariant](principals.md). Credential
+detection labels INVALID diagnostics only and cannot establish or veto Denied.
+HTTP failures (including 401/403), transport failures and unrecognised errors are INVALID.
+Release 1.0 rejects permission-bearing cases and principal evidence/configuration,
+including plans and cached/current rows, until a release contract for roles exists.
+The parity corpus adds a missing-principal INVALID fixture and a 27th reason code;
+the reviewed parity floor is unchanged.

@@ -1,0 +1,11 @@
+# WHY: demonstrate two synthetic permission labels; actual roles and secrets belong in private configuration.
+schema_version: '1.0'
+principals:
+  - id: viewer
+    headers_env: RIKYU_VIEWER_HEADERS
+  - id: admin
+    headers_env: RIKYU_ADMIN_HEADERS
+
+# Synthetic full-message denial allowlist; no denial is recognised by default.
+denial_markers:
+  - message_regex: '^permission denied$'

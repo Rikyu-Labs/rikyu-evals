@@ -14,3 +14,5 @@ pub mod answer;
 pub mod coverage;
 pub mod name;
 pub mod parity;
+
+pub mod principals;
