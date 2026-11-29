@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 pub const TRACE_SCHEMA_VERSION: &str = "1.2";
 
-/// Missing markers in legacy traces retain the historical reset semantics.
+/// The loader supplies reset for missing markers only in trace schemas before 1.2.
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum StateMode {
@@ -36,7 +36,6 @@ pub enum RecordKind {
         run_id: String,
         profile_id: String,
         protocol_revision: String,
-        #[serde(default)]
         state_mode: StateMode,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permission_mode: Option<String>,
@@ -249,6 +248,17 @@ pub fn load_trace(file: &str, text: &str) -> Result<Trace, String> {
             return Err(format!("{file}: seq must be strictly increasing"));
         }
         previous = Some(seq);
+        // WHY: only legacy schemas may omit the marker; modern traces use the
+        // same missing-field error as other required run_meta fields.
+        if obj.get("type").and_then(Value::as_str) == Some("run_meta")
+            && found_version
+                .as_deref()
+                .and_then(|v| v.split_once('.'))
+                .and_then(|(_, minor)| minor.parse::<u32>().ok())
+                .is_some_and(|minor| minor < 2)
+        {
+            obj.entry("state_mode").or_insert(json!("reset"));
+        }
         let kind: RecordKind = serde_json::from_value(raw)
             .map_err(|e| format!("{file}: line {}: {e}", line_no + 1))?;
         if !records.is_empty() && matches!(kind, RecordKind::RunMeta { .. }) {

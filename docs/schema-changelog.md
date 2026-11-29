@@ -65,9 +65,12 @@ current schemas. Release requires reset before cache reuse because evidence 1.0 
 
 All newly recorded API and headless traces declare schema 1.2 and persist
 `run_meta.state_mode` as `reset`, `observe`, or `none`, including the default
-`reset`. Trace readers accept 1.0 through 1.2 and reject unknown state modes.
-A trace without this marker is legacy and is treated as `reset`, preserving
-its previous scoring behavior; existing corpus traces remain unchanged.
+`reset`. The marker is required for trace schema 1.2 and later; a missing marker
+is a load error naming `state_mode`, consistent with other missing required
+fields. Trace readers accept 1.0 through 1.2 and reject unknown state modes.
+Only traces with schema versions below 1.2 may omit this marker and be treated
+as `reset`, preserving their previous scoring behavior; existing corpus traces
+remain unchanged.
 
 The shared core scorer applies the same rule during live scoring, offline
 `score`, and S0 replay: cases with final-state assertions or event-based forbids
@@ -76,3 +79,11 @@ are INVALID under `observe` (`state_not_reset`) and under `none`
 Forbidden calls still produce FAIL (`forbid_hit`) and retain their evidence.
 Tool-only scoring is unchanged. Report versions and default report bytes remain
 unchanged; this additive trace field requires the trace minor-version bump.
+
+Offline `score` and S0 replay trust trace contents as written. Whoever holds a
+trace file can edit any field, including tool calls and `state_mode`; no trace
+signing or authenticity checks are provided. A schema 1.2 trace marked `observe`
+is INVALID with `state_not_reset` for a state-dependent case; deleting the marker
+causes a load error, while changing it to `reset` permits PASS when the remaining
+evidence passes. Release decisions use the separate release evidence path,
+which rejects non-reset modes before cache reuse or execution.

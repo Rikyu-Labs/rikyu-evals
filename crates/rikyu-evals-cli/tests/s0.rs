@@ -204,7 +204,7 @@ fn s0_state_modes_do_not_count_observe_or_none_as_passes() {
                 header["schema_version"] = "1.2".into();
                 header["state_mode"] = marker.into();
             } else {
-                header["schema_version"] = "1.0".into();
+                header["schema_version"] = "1.1".into();
                 header.as_object_mut().unwrap().remove("state_mode");
             }
             fs::write(&e.trace, format!("{header}\n{rest}")).unwrap();
@@ -229,4 +229,27 @@ fn s0_state_modes_do_not_count_observe_or_none_as_passes() {
         assert_eq!(cell.api_outcome, expected_outcome);
         assert_eq!(cell.client_outcome, expected_outcome);
     }
+}
+
+#[test]
+fn s0_refuses_schema_1_2_trace_with_state_mode_deleted() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = fixture(temp.path());
+    let evidence = input
+        .api
+        .iter()
+        .find(|e| e.intent == "deploy-to-staging-only")
+        .unwrap();
+    let source = fs::read_to_string(&evidence.trace).unwrap();
+    let (header, rest) = source.split_once('\n').unwrap();
+    let mut header: Value = serde_json::from_str(header).unwrap();
+    header["schema_version"] = "1.2".into();
+    header["state_mode"] = "observe".into();
+    header.as_object_mut().unwrap().remove("state_mode");
+    fs::write(&evidence.trace, format!("{header}\n{rest}")).unwrap();
+    let error = s0::aggregate(&cases(), input).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "S0 recorded trace: line 1: missing field `state_mode`"
+    );
 }

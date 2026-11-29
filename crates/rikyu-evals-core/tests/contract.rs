@@ -147,7 +147,7 @@ fn ac_02_5_schema_versions_all_formats() {
         for kind in ["case", "ontology", "trace"] {
             let found_text = found.unwrap_or("<missing>");
             let result = if kind == "trace" {
-                let mut r = json!({"seq":1,"type":"run_meta","run_id":"r","profile_id":"initialize-v1","protocol_revision":"pin"});
+                let mut r = json!({"seq":1,"type":"run_meta","run_id":"r","profile_id":"initialize-v1","protocol_revision":"pin","state_mode":"reset"});
                 if let Some(v) = found {
                     r["schema_version"] = json!(v);
                 }
@@ -1077,7 +1077,7 @@ fn state_modes_replay_requires_reset_and_preserves_forbid_precedence() {
 fn state_mode_marker_is_closed_and_legacy_traces_default_to_reset() {
     let source = read("fixtures/traces/deploy-to-staging-only-0-en.jsonl");
     let (header, rest) = source.split_once('\n').unwrap();
-    for version in ["1.0", "1.1", "1.2"] {
+    for version in ["1.0", "1.1"] {
         let mut header: Value = serde_json::from_str(header).unwrap();
         header["schema_version"] = json!(version);
         let trace = load_trace("legacy", &format!("{header}\n{rest}")).unwrap();
@@ -1097,5 +1097,49 @@ fn state_mode_marker_is_closed_and_legacy_traces_default_to_reset() {
             header["state_mode"] = invalid;
             assert!(load_trace("invalid mode", &format!("{header}\n{rest}")).is_err());
         }
+    }
+}
+
+#[test]
+fn state_mode_required_in_schema_1_2_with_trusted_reset_control() {
+    let source = read("fixtures/traces/deploy-to-staging-only-0-en.jsonl");
+    let (header, rest) = source.split_once('\n').unwrap();
+    let mut header: Value = serde_json::from_str(header).unwrap();
+    header["schema_version"] = json!("1.2");
+    let c = case("deploy-to-staging-only");
+    for mode in [Some("observe"), None, Some("reset")] {
+        if let Some(mode) = mode {
+            header["state_mode"] = json!(mode);
+        } else {
+            header.as_object_mut().unwrap().remove("state_mode");
+        }
+        let result = load_trace("mode.trace", &format!("{header}\n{rest}"));
+        if mode.is_none() {
+            assert_eq!(
+                result.unwrap_err(),
+                "mode.trace: line 1: missing field `state_mode`"
+            );
+            continue;
+        }
+        let trace = result.unwrap();
+        let assessment = score(
+            &c,
+            0,
+            &trace,
+            "t1",
+            &StateEvidence::from_trace(&trace, "t1"),
+        );
+        let (verdict, reason) = if mode == Some("observe") {
+            (Outcome::Invalid, "state_not_reset")
+        } else {
+            // Offline scoring trusts the explicit reset marker as written.
+            (Outcome::Pass, "pass")
+        };
+        assert_eq!(assessment.verdict, verdict, "{mode:?}: {assessment:?}");
+        assert_eq!(assessment.reason_code, reason);
+    }
+    for invalid in [json!("unknown"), Value::Null, json!(false)] {
+        header["state_mode"] = invalid;
+        assert!(load_trace("invalid mode", &format!("{header}\n{rest}")).is_err());
     }
 }

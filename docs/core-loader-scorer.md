@@ -48,8 +48,18 @@ reset. Under none, those cases are INVALID with `no_state_adapter`, even if
 snapshot records are present. Observations remain in report traces and snapshot
 availability remains in the assessment. Tool-only cases remain scoreable without
 state; observed forbids still establish FAIL before missing evidence or the
-state-mode policy. A legacy trace without `state_mode` is treated as reset and
-scores as before.
+state-mode policy. `state_mode` is required in trace schema 1.2 and later;
+omitting it is a load error naming the missing field. Only legacy traces with
+schema versions below 1.2 may omit it and retain the historical reset default.
+
+Offline `score` and S0 replay trust trace contents as written. Whoever holds the
+file can edit any field, including tool calls and `state_mode`; these paths do
+not authenticate traces. For example, a schema 1.2 state-dependent trace with
+`state_mode: observe` is INVALID with `state_not_reset`, deleting the marker
+causes a load error, and changing it to `reset` permits PASS if its other evidence
+passes. Trace signing and authenticity checks are outside the current scope.
+Release decisions use the separate release evidence path, which rejects
+non-reset modes before cache reuse or execution.
 
 `gates` exposes the exit truth table and risk thresholds over cells. A cell is
 one `(model/client, case, variant)` batch: callers must supply its trials together.
