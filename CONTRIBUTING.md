@@ -15,6 +15,8 @@ At the end of each change, run `git add -A` only after inspecting intended chang
 
 Each PR needs review of changed byte hashes, classifications, origins, reviewer/date fields, and the detached manifest/denylist working pins. After reviewer metadata changes, approve the final manifest digest outside the checked tree. Release approval is a separate cadence: approve a release digest for reviewed bytes and check with `provenance --pin`, `--denylist-pin`, and `--release-pin`. Never approve your own refresh by merely recording its new hash; pending review is a real remaining gate.
 
+Sign off every commit under the [Developer Certificate of Origin 1.1](https://developercertificate.org/): `git commit -s` adds `Signed-off-by: Your Name <you@example.com>`, matching the commit author, to certify that you have the right to submit the change under the MIT license. No contributor licence agreement is required. The `dco` check rejects pull request commits without a matching sign-off; fix it with `git rebase --signoff <base>` and force-push your branch.
+
 Use concise English commit subjects describing the concrete change. Pull requests should describe the problem, resulting behavior, verification, and limitations. Include negative-control evidence where applicable.
 
 Release binaries are built only with `scripts/build-release.sh`: it strips symbols (release profile), remaps the build environment’s repository, Cargo, and home paths at build time, and fails if the builder's user name is still in a binary.

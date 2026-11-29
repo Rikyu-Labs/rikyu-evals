@@ -1,0 +1,39 @@
+# WHY: every pull request commit must carry a Developer Certificate of Origin sign-off
+# that matches its author, so the project can accept contributions under MIT without a CLA.
+name: dco
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check Signed-off-by on every commit
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          commits=$(git rev-list --no-merges "$BASE..$HEAD")
+          [ -n "$commits" ] || { echo "no commits to check"; exit 1; }
+          bad=0; n=0
+          for c in $commits; do
+            n=$((n+1))
+            want="Signed-off-by: $(git log -1 --format='%an <%ae>' "$c")"
+            if git log -1 --format='%(trailers:key=Signed-off-by)' "$c" | grep -qxF "$want"; then
+              echo "ok   $c"
+            else
+              echo "FAIL $c: missing '$want'"; bad=$((bad+1))
+            fi
+          done
+          echo "commits checked: $n, missing sign-off: $bad"
+          [ "$bad" -eq 0 ]
