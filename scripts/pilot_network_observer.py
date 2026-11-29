@@ -10,6 +10,7 @@
 # Harness fd leaks are in scope: close all non-stdio fds before exec; create
 # control sockets inside the traced program so their creation is counted.
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -140,8 +141,37 @@ class Observer:
         return result
 
 
+def docker_observe(binary, directory):
+    """Host entry point; absence is a skip, broken/unprepared Docker is a failure."""
+    if not shutil.which('docker'):
+        print('SKIP AC-15.4(e): observer unavailable: Docker executable absent', flush=True)
+        return 77
+    image = os.environ.get('RIKYU_PILOT_OBSERVER_IMAGE', 'rikyu-pilot-observer')
+    inspected = subprocess.run(['docker', 'image', 'inspect', image],
+                               capture_output=True, text=True, timeout=30)
+    need(inspected.returncode == 0,
+         f'observer unavailable: Docker present but observer image {image!r} missing '
+         'or daemon unavailable; prepare release/Dockerfile.pilot-observer: ' + inspected.stderr)
+    # Use the inspected immutable image ID, so a tag cannot change between checks.
+    image_id = json.loads(inspected.stdout)[0]['Id']
+    command = ['docker', 'run', '--rm', '--network', 'none', '--cap-add', 'SYS_PTRACE',
+               '--security-opt', 'seccomp=unconfined', '--user', f'{os.getuid()}:{os.getgid()}']
+    for path, mode in [(ROOT, 'ro'), (binary.parent, 'ro'), (directory, 'rw')]:
+        command += ['--volume', f'{path}:{path}:{mode}']
+    command += [image_id, 'python3', str(Path(__file__).resolve()), str(binary), str(directory)]
+    return subprocess.run(command).returncode
+
+
 def main():
-    binary, directory = map(Path, sys.argv[1:])
+    provision = os.environ.get('RIKYU_PILOT_OBSERVER')
+    if provision is not None:
+        need(provision == 'unprovisioned',
+             'invalid RIKYU_PILOT_OBSERVER value; expected unprovisioned or unset')
+        print('SKIP AC-15.4(e): observer unprovisioned (RIKYU_PILOT_OBSERVER=unprovisioned)', flush=True)
+        return 77
+    binary, directory = (Path(p).resolve() for p in sys.argv[1:])
+    if not Path('/.dockerenv').is_file():
+        return docker_observe(binary, directory)
     with tempfile.TemporaryDirectory(prefix='rikyu-pilot-observer-') as name:
         observer = Observer(Path(name), binary)
         observer.prove()
@@ -185,7 +215,7 @@ def main():
 
 if __name__ == '__main__':
     try:
-        main()
+        sys.exit(main())
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         message = str(error) if isinstance(error, RuntimeError) else 'observer unavailable: ' + str(error)
         print(message, file=sys.stderr)

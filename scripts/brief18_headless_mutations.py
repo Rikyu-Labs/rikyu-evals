@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: NC-66 independently mutates every client input channel, the active endpoint and direct guards.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -31,7 +32,7 @@ CONTROLS = [
 
 
 def run(test):
-    result = subprocess.run(['cargo', 'test', '--locked', '-p', 'rikyu-evals-cli', '--test', 'headless_http', test, '--', '--exact', '--nocapture'], cwd=ROOT, env=dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TERM_COLOR='never'), capture_output=True, text=True)
+    result = subprocess.run([*test_command(), '--locked', '-p', 'rikyu-evals-cli', '--test', 'headless_http', test, '--', '--exact', '--nocapture'], cwd=ROOT, env=dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TERM_COLOR='never'), capture_output=True, text=True)
     return result.returncode, result.stdout + result.stderr
 
 

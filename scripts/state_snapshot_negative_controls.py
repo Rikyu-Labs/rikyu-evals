@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -42,7 +43,7 @@ def mutate(path, old, new, action):
 
 def main():
     source = Path("crates/rikyu-evals-mcp/src/sandbox.rs")
-    test = ["cargo", "test", "--locked", "-p", "rikyu-evals-mcp", "--test", "stdio", "ac_04_2_nc_06_mutate_then_reset_five_trials", "--", "--exact", "--nocapture"]
+    test = [*test_command(), "--locked", "-p", "rikyu-evals-mcp", "--test", "stdio", "ac_04_2_nc_06_mutate_then_reset_five_trials", "--", "--exact", "--nocapture"]
     print("NC-06: no-op reset", flush=True)
     red = mutate(source,
         '        state.deployments = seed["deployments"].clone();\n        state.next_id = 0;',

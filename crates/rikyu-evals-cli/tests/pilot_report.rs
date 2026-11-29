@@ -520,10 +520,9 @@ fn ac_15_4_f_determinism() {
     );
 }
 // WHY: Linux network-none tracing must see every process-tree network syscall, including failures.
-// The observer exists only on Linux (strace in a --network none container); elsewhere it fails closed
-// as "observer unavailable". The macOS suite reports this test as ignored, never as passed; its
-// evidence requires the Linux network-observer test. Reference measurements:
-// no single runner passes the whole suite (Linux fails 7 macOS-only targets), so it is split by platform.
+// On a Linux host the script launches the prepared observer image with --network none.
+// An explicit unprovisioned setting or absent Docker executable may skip; otherwise failures remain errors.
+// Other platforms keep this Linux-only evidence explicitly ignored.
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
@@ -541,6 +540,13 @@ fn ac_15_4_e_network_observed() {
         .env("ANTHROPIC_API_KEY", KEY)
         .output()
         .unwrap();
+    if o.status.code() == Some(77) {
+        use std::io::Write as _;
+        // Direct stdout writes keep the skip reason visible under libtest capture.
+        std::io::stdout().write_all(&o.stdout).unwrap();
+        assert!(String::from_utf8_lossy(&o.stdout).contains("SKIP AC-15.4(e)"));
+        return;
+    }
     assert_observer_success(&o);
 }
 

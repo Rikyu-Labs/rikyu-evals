@@ -21,6 +21,58 @@ import pilot_onboarding_check as onboarding
 
 
 class OnboardingObserverTests(unittest.TestCase):
+    def test_observer_provisioning_decoy_matrix(self):
+        skip = 'SKIP AC-15.4(e): observer unprovisioned (RIKYU_PILOT_OBSERVER=unprovisioned)'
+        for value in (None, 'unprovisioned', 'other'):
+            with self.subTest(value=value), patch.dict(os.environ, {}, clear=True), \
+                    patch.object(sys, 'argv', ['observer', '/bin/cli', '/data']), \
+                    patch.object(network.Path, 'is_file', return_value=False), \
+                    patch.object(network.shutil, 'which', return_value='/bin/docker'), \
+                    patch.object(network.subprocess, 'run', return_value=
+                                 subprocess.CompletedProcess([], 1, '', 'No such image')) as run, \
+                    redirect_stdout(io.StringIO()) as output:
+                if value is not None:
+                    os.environ['RIKYU_PILOT_OBSERVER'] = value
+                if value == 'unprovisioned':
+                    self.assertEqual(network.main(), 77)
+                    self.assertEqual(output.getvalue().strip(), skip)
+                    run.assert_not_called()
+                else:
+                    message = 'Docker present but observer image' if value is None else 'invalid RIKYU_PILOT_OBSERVER value'
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        network.main()
+                    self.assertNotIn('SKIP', output.getvalue())
+
+    def test_docker_absent_is_explicit_skip(self):
+        with patch.object(network.shutil, 'which', return_value=None), \
+                patch.object(network.subprocess, 'run') as run, \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(network.docker_observe(Path('/bin/cli'), Path('/data')), 77)
+            self.assertIn('SKIP AC-15.4(e)', output.getvalue())
+            self.assertIn('Docker executable absent', output.getvalue())
+            run.assert_not_called()
+
+    def test_docker_present_missing_image_fails(self):
+        with patch.object(network.shutil, 'which', return_value='/bin/docker'), \
+                patch.object(network.subprocess, 'run', return_value=
+                             subprocess.CompletedProcess([], 1, '', 'No such image')):
+            with self.assertRaisesRegex(RuntimeError, 'Docker present but observer image'):
+                network.docker_observe(Path('/bin/cli'), Path('/data'))
+
+    def test_docker_runs_inspected_image_without_network(self):
+        import json
+        image_id = 'sha256:' + 'a' * 64
+        with patch.object(network.shutil, 'which', return_value='/bin/docker'), \
+                patch.object(network.subprocess, 'run', side_effect=[
+                    subprocess.CompletedProcess([], 0, json.dumps([{'Id': image_id}]), ''),
+                    subprocess.CompletedProcess([], 1)]) as run:
+            self.assertEqual(network.docker_observe(Path('/bin/cli'), Path('/data')), 1)
+        command = run.call_args_list[1].args[0]
+        self.assertEqual(command[:6], ['docker', 'run', '--rm', '--network', 'none', '--cap-add'])
+        self.assertIn(image_id, command)
+        self.assertIn('/data:/data:rw', command)
+        self.assertIn('/bin:/bin:ro', command)
+
     # WHY: AC-15.3(e) accepts an unqualified exploratory run, but never INVALID
     # or unfinished variants just because the command produced a report.
     def test_ac_15_3_e_exploratory_report_contract(self):
@@ -337,6 +389,21 @@ assert 'PILOT_OBSERVER_FD' not in os.environ
                 path.write_text(source)
             with patch.object(onboarding, 'ROOT', root):
                 onboarding.documents()
+
+    def test_nc_70_unavailable_baseline_never_mutates_or_credits_green(self):
+        cases = [(0, 'SKIP AC-15.4(e): observer unavailable: Docker executable absent'),
+                 (1, 'observer unavailable: missing strace')]
+        for code, output in cases:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / 'pilot_report.rs'
+                before = (mutations.WRITE + '\n').encode()
+                source.write_bytes(before)
+                with patch.object(mutations, 'SOURCE', source), \
+                        patch.object(sys, 'argv', ['mutations', '--control', 'swallowed-connect']), \
+                        patch.object(mutations, 'run', return_value=(code, output)) as run:
+                    self.assertEqual(mutations.main(), 1)
+                    self.assertEqual(run.call_count, 1)
+                    self.assertEqual(source.read_bytes(), before)
 
     # WHY: NC-70 must credit an observed connect and reach exact restoration, while
     # an actual instrumentation failure remains blocked rather than semantic red.

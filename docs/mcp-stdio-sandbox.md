@@ -13,9 +13,14 @@ external deployment effects. Its embedded seed data comes from
 `fixtures/fixtures.yaml`. Tool annotations describe the actual effects;
 reset and observation never add tools to discovery.
 
-Run the server with `CARGO_NET_OFFLINE=true cargo run -p rikyu-evals-mcp
---bin rikyu-evals-sandbox`. Stdout contains only MCP stdio traffic. Use an MCP
+Build with `CARGO_NET_OFFLINE=true cargo build --workspace --locked`, then run
+the server with `./target/debug/rikyu-evals-sandbox`. Stdout contains only MCP stdio traffic. Use an MCP
 client to communicate with it; it is not a line-oriented shell interface.
+
+On Linux, `cargo run` injects `SSL_CERT_FILE`/`SSL_CERT_DIR` into child
+processes. HTTP(S) runs refuse these ambient CA overrides by design. Build
+first, then run `./target/debug/rikyu-evals` directly (or use
+`$CARGO_TARGET_DIR/debug/rikyu-evals` with a custom target directory).
 
 `StdioServer` spawns any configured command with `env_clear`, then adds only
 its explicit environment allowlist and `RIKYU_EVALS_RUN_ID`. `Runner` selects

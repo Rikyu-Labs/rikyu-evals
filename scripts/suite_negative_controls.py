@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def run(root, *args, expected=0):
     result = subprocess.run(['python3', 'scripts/suite_guard.py', *args], cwd=root,
                             env={**os.environ, 'CARGO_NET_OFFLINE': 'true',
-                                 'CARGO_TARGET_DIR': str(ROOT / 'target')},
+                                 'CARGO_TARGET_DIR': os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target'))},
                             capture_output=True, text=True)
     print(result.stdout + result.stderr, end='')
     print(f'exit {result.returncode}, expected {expected}', flush=True)

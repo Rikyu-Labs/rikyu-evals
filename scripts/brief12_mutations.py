@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -104,7 +105,7 @@ def main():
             src = ROOT/name
             if src.is_dir(): shutil.copytree(src, scratch/name)
             else: shutil.copy2(src, scratch/name)
-        env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TARGET_DIR=str(ROOT/'target'))
+        env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TARGET_DIR=os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target')))
         for name, file, before, after, target, test in MUTATIONS:
             if selected and not any(name == x or name.startswith(x+'-') for x in selected): continue
             path = scratch/file
@@ -112,7 +113,7 @@ def main():
             assert original.count(before) == 1, (name, 'mutation site not unique')
             changed = original.replace(before, after)
             package = {'contract': 'rikyu-evals-core', 'stdio': 'rikyu-evals-mcp'}.get(target, 'rikyu-evals-cli')
-            command = ['cargo', 'test', '--locked', '-p', package, '--test', target, test, '--', '--exact', '--nocapture']
+            command = [*test_command(), '--locked', '-p', package, '--test', target, test, '--', '--exact', '--nocapture']
             with (OUT/(name+'.log')).open('w') as log:
                 def emit(message):
                     log.write(message+'\n'); log.flush()
