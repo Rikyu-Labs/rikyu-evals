@@ -129,20 +129,7 @@ pub fn names(root: &Path) -> std::io::Result<Check> {
             let Ok(text) = std::str::from_utf8(&bytes) else {
                 continue;
             };
-            check.examined += 1;
-            for needle in
-                std::iter::once(crate::name::PRODUCT).chain(crate::name::OLD_NAMES.iter().copied())
-            {
-                for (line, s) in text.lines().enumerate() {
-                    if s.contains(needle) {
-                        check.errors.push(format!(
-                            "{}:{} stale product name",
-                            p.display(),
-                            line + 1
-                        ));
-                    }
-                }
-            }
+            inspect_name_text(&p.display().to_string(), text, check);
         }
         Ok(())
     }
@@ -156,4 +143,34 @@ pub fn names(root: &Path) -> std::io::Result<Check> {
         check.errors.push("empty inventory".into());
     }
     Ok(check)
+}
+
+/// Check already-bounded sources without opening any additional files.
+pub fn names_in_sources<'a>(sources: impl IntoIterator<Item = (&'a str, &'a str)>) -> Check {
+    let mut check = Check {
+        label: "name module".into(),
+        examined: 0,
+        errors: vec![],
+    };
+    for (name, text) in sources {
+        inspect_name_text(name, text, &mut check);
+    }
+    if check.examined == 0 {
+        check.errors.push("empty inventory".into());
+    }
+    check
+}
+fn inspect_name_text(name: &str, text: &str, check: &mut Check) {
+    check.examined += 1;
+    for needle in
+        std::iter::once(crate::name::PRODUCT).chain(crate::name::OLD_NAMES.iter().copied())
+    {
+        for (line, s) in text.lines().enumerate() {
+            if s.contains(needle) {
+                check
+                    .errors
+                    .push(format!("{}:{} stale product name", name, line + 1));
+            }
+        }
+    }
 }

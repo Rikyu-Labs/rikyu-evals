@@ -248,6 +248,27 @@ pattern digests and group ids for offline scoring; missing or changed evidence
 is INVALID (`answer_evidence_stale`). Cases without `answer` retain their
 existing behavior. See [loader/scorer contracts](docs/core-loader-scorer.md).
 
+## Read-only MCP for coding assistants
+
+Run `rikyu-evals mcp --root /absolute/path/to/evaluation-workspace` to expose
+`validate_case`, `lint_cases`, `plan_run` and sanitized `read_report` over stdio.
+The server uses bounded inputs/outputs and confines file reads to the selected
+root. It makes no network calls, spawns no targets and writes no files.
+Run/execute/write tools, shell passthrough, environment/credential access and
+release/provenance approval are excluded: they require separate execution and
+authorization controls. See [MCP setup and safety](docs/mcp-server.md) for
+tool arguments and limits. For Claude Code, replace the absolute paths and add
+the stdio server:
+
+```sh-live
+claude mcp add --transport stdio rikyu-evals -- /absolute/path/to/rikyu-evals mcp --root /absolute/path/to/evaluation-workspace
+```
+
+For Cursor, add a `mcpServers.rikyu-evals` entry in `.cursor/mcp.json` with
+`command` set to the installed executable and `args` set to
+`["mcp", "--root", "/absolute/path/to/evaluation-workspace"]`.
+The [MCP guide](docs/mcp-server.md) includes the complete JSON configuration.
+
 ## Reports and exit codes
 
 Runs save `report.json`, `report.md`, and traces under `evals/reports/<run-id>` unless `--output` overrides it. `--run-id` must be fresh. Reports show cell fractions, FAIL/INVALID/SKIP counts, forbid counts with runs examined, usage, and latency; unknown tokens stay unknown. Re-render an existing report with `rikyu-evals report --input REPORT_JSON --output REPORT_DIR`, replacing the paths with your saved report and destination; this makes no API calls. For an entirely bundled offline scoring example:

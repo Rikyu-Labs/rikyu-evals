@@ -17,3 +17,6 @@ pub mod qualification;
 pub const BUILD_REVISION: &str = env!("RIKYU_BUILD_REVISION");
 
 pub mod pilot_report;
+
+pub mod mcp;
+pub mod operations;
