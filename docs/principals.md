@@ -61,103 +61,78 @@ calls are INVALID, not guessed or silently passed. Independent calls continue so
 in other accepted alternatives remain observable. Empty trajectories cannot establish
 permission enforcement and are refused.
 
-Denial recognition requires confirmed permission evidence:
+Denial recognition uses an **allowlist of exact response shapes**. This is the
+invariant; absence of credential terms never establishes a denial.
 
 | Observation | Meaning |
 |---|---|
 | Successful `tools/call` result without `isError: true` | Allowed |
-| An MCP/tool error satisfying the complete fail-closed invariant below | Denied |
-| HTTP failures (including 401 and 403), default or manifest credential markers, unrecognised MCP/tool errors, initialization failure, timeout, malformed protocol response, or lost transport | INVALID |
+| A raw response matching one of the exact shapes below and one manifest marker | Denied |
+| Any other error, HTTP failure (including 401/403), initialization failure, timeout, malformed response or lost transport | INVALID |
 
-The conservative default is an empty `denial_markers` list: **no error confirms
-denial without a marker**. Neither `isError: true` nor an RPC error alone proves permission
-enforcement. Declare only your server's documented permission-specific errors:
+The default `denial_markers` list is empty: **no error confirms denial without an
+explicit marker**. Declare the server's documented permission responses:
 
 ```yaml
 denial_markers:
   - code: -32001
-    message_regex: '(?i)^permission denied(?:$|:)'
-  - message_regex: '^INSUFFICIENT_SCOPE$'
+    message_regex: '(?i)permission denied'
+  - message_regex: 'INSUFFICIENT_SCOPE'
+  - code: -32002
+    message_regex: 'permission denied'
+    data_shape:
+      reason: 'insufficient_scope'
+      status: '403'
 ```
 
-Markers are alternatives (OR). Within one marker, all supplied fields must match
-(AND); supply `code`, `message_regex`, or both. Codes are integers and regexes use
-Rust `regex` syntax; invalid/empty expressions and empty markers fail manifest
-validation before connecting. RPC codes come from the error object. Tool codes come from top-level
-`code` in `structuredContent`, or in JSON text content. Normalization validates the
-tool result and selects its code, but **the normalized value is not a separate
-source of message candidates**.
+Markers are alternatives (OR). Within a marker, every supplied constraint must
+match (AND). `message_regex` is required and must match the **entire** decoded
+message, including any newlines. Regexes use Rust `regex` syntax and are wrapped
+in `\A(?:pattern)\z`; an unanchored pattern does not permit prefixes or suffixes.
+`code` optionally constrains the integer error code. A tool denial without
+`structuredContent` has no code to check; its text must match the same marker's
+message regex. Empty or invalid regexes, missing messages and unknown manifest
+fields are rejected before connecting.
 
-**Fail-closed invariant:** an error is Denied only when **all** of the following
-hold: the original response bytes were parsed with duplicate-member detection and
-inspected **before any SDK deserialization**; no object anywhere in the raw
-response or any decoded embedded JSON contains duplicate members (including keys
-with equivalent JSON escapes); inspection completed within every size, depth
-and decode limit; the candidates include decoded content-block transcripts and
-structured authentication signals; a manifest denial marker matches; and **no
-credential signal of any kind** matches. Otherwise the error is **INVALID**.
-Reserializing an SDK result is never evidence of complete inspection: SDKs can
-discard unknown fields. Missing raw inspection is INVALID even when the SDK result
-looks like a plain denial. The raw JSON-RPC result/error is matched to the actual
-request id; inspection runs before forwarding bytes to the SDK on stdio and
-HTTP JSON/SSE paths. Raw JSON messages/SSE events are bounded to **1 MiB**;
-malformed raw JSON, duplicate members or the JSON parser's nesting limit cannot
-confirm denial. Duplicate members are detected during parsing, before constructing
-`serde_json::Value` maps that would discard earlier occurrences.
-Unsupported or ambiguous SSE framing is likewise INVALID; the inspection tap
-accepts LF/CRLF framing with standard SSE fields.
+The only accepted denial shapes are:
 
-One shared collector builds the candidate set from that original raw RPC error
-object or tool result:
+1. **JSON-RPC error:** the envelope has exactly `jsonrpc`, `id`, `error`, with
+   `jsonrpc: "2.0"` and the actual request id. The error has exactly `code` and
+   `message`, or exactly `code`, `message` and `data`. The code must be an integer
+   and the message a string matching the marker. If `data` is present (even null),
+   that same marker must declare `data_shape`. Data must be an object with exactly
+   the declared keys; each value must be a string or number matching its declared
+   regex in full. Numbers are matched using the JSON serialization of the parsed number. Boolean,
+   null, array and nested object values are rejected. Declaring a data shape permits
+   data; it does not require its presence.
+2. **Tool error:** the JSON-RPC envelope has exactly `jsonrpc`, `id`, `result`.
+   The result has exactly `content`, `isError`, or exactly those keys plus
+   `structuredContent`, with `isError: true`. Content is exactly one text block
+   with exactly `type: "text"` and `text`; its entire text matches the marker's
+   message regex. Optional structured content has exactly `code` and `message`,
+   matching the **same** marker. No code or message is extracted from embedded JSON,
+   joined text blocks, metadata or other nested fields.
+3. **Nothing else.** An extra key anywhere, including annotations on a text block,
+   empty/multiple content blocks, undeclared data, or a partial regex match makes
+   the error INVALID. Servers with richer denial payloads must declare supported
+   RPC data in `data_shape` or return one of the minimal shapes. Arbitrary richer
+   tool payloads are INVALID.
 
-1. Recursively walk every object and array. Every decoded JSON string value is a
-   candidate, including unknown fields, metadata, `structuredContent` and all
-   content blocks.
-2. Decode embedded JSON and recursively inspect the decoded value. Allow at most
-   **4 successive embedded-JSON decodes** per path, with each string and transcript
-   limited to **64 KiB (65,536 UTF-8 bytes)**. Ordinary object/array traversal does
-   not consume that depth. Plain text is terminal text; strings beginning with
-   `{`, `[` or `"` after whitespace are JSON candidates and **must decode**.
-   Any failed candidate decode or exceeded size/depth limit makes the call INVALID;
-   retaining an undecoded string never establishes absence of credential evidence.
-3. Split every visited string into lines; each line is also a candidate (Rust
-   `str::lines`: LF/CRLF separators, no trailing empty line). Keep the complete
-   string as well, so anchored whole-string and multiline regexes still work. JSON
-   candidates on lines within otherwise plain text must decode and are inspected too.
-4. Preserve the original top-level `content` array's text blocks in order, joined
-   with `\n`, without trimming. Add this exact transcript **and inspect its decoded
-   JSON strings too**, under the same bounds. Build it only from that original
-   array, never from recursively harvested nested text or arbitrary leaves.
-5. Inspect structured signals at every level, including decoded embedded JSON and
-   transcripts. A key matching credential terms (including `unauthenticated`,
-   `auth`, `token`, `credential`, `expired`, the default detector below or manifest
-   credential regexes) is credential evidence **regardless of its value**, including
-   true, false, null, numbers, strings and empty arrays/objects. Matching is
-   case-insensitive and substring-based, subject to configured marker code/regex rules.
-   Any numeric field named `status`, `http_status` or `code` (case-insensitive)
-   equal to **401 or 407** is credential evidence, even without credential text.
+Classification uses original response bytes **before SDK deserialization** and
+rejects duplicate JSON members at every object level, including equivalent escaped
+key spellings. Reserializing an SDK result cannot establish the allowlist invariant:
+SDKs can discard unknown fields. Missing raw inspection is INVALID even when an SDK
+result looks like a plain denial. The response must match the actual request id.
+Inspection covers stdio and HTTP JSON/SSE paths. Raw messages/events are bounded to
+**1 MiB**; malformed JSON, duplicate members, parser nesting limits and unsupported
+or ambiguous SSE framing cannot confirm denial. LF/CRLF framing with standard SSE
+fields is supported. HTTP must succeed independently of the denial shape.
 
-Credential checks inspect **all** candidates and structured signals before any
-can confirm denial. A default or manifest credential marker matching any candidate
-makes the call INVALID, even if a different candidate matches a denial marker.
-Markers apply only to RPC errors or `isError: true` tool results, never successful
-tool payloads. **HTTP 403 alone is INVALID**, as are all other non-2xx HTTP
-failures; it cannot confirm denial even when a denial marker is configured.
-
-Credential/authentication signals take precedence over configured MCP/tool denials.
-The default detector matches code 401 and case-insensitive substring-style terms:
-`token`/`tokens`, `bearer`, `credential`/`credentials`, `authenticat`,
-`unauthenticated`, `unauthorized`/`unauthorised`, `expired`, `invalid key`, `api key`,
-`session expired`, `login required`, and HTTP 401 text. It also recognises
-expired/invalid/missing/revoked credentials, tokens, sessions, JWT, API keys or
-authentication markers, including underscore/hyphen separators and phrases such as
-`invalid_token` and `token has expired`. There are no word-boundary restrictions:
-`tokenize`, `credentialing`, `reauthenticate` and `1401` also match. These
-conservative defaults cannot be narrowed by the manifest.
-
-Add server-specific signals with optional `credential_markers`; these extend the
-default detector and cannot disable it. They use the same code/regex format,
-OR/AND matching rules and validation as `denial_markers`:
+Credential detection is **diagnostic only**, after the allowlist rejects a response.
+INVALID errors are labelled `credential` when the detector finds an authentication
+signal, otherwise `unrecognised`. It inspects strings, structured credential keys
+and bounded embedded JSON. Optional `credential_markers` add server-specific
+signals, using optional integer `code` and/or `message_regex` constraints:
 
 ```yaml
 credential_markers:
@@ -165,17 +140,12 @@ credential_markers:
   - message_regex: '^IDENTITY_STALE$'
 ```
 
-All credential candidates are evaluated before any denial marker for both RPC
-errors (including error data) and `isError: true` tool results. A message matching
-both is INVALID: `permission denied: invalid access token` and
-`permission denied: expired bearer token` cannot confirm denial even with the
-`^permission denied(?:$|:)` marker above. `permission denied` alone matches that
-denial marker, so an expected-deny call is Denied/PASS.
-
-Unknown errors remain INVALID. Avoid generic error
-codes and broad regexes: declare permission-specific signals, never a catch-all.
-There is no retry or assistant interaction; authentication failure cannot PASS an
-expected-deny call.
+These markers never establish or veto Denied. An exact allowlisted response is
+Denied regardless of credential terms; the manifest is the authority for accepted
+denial messages and data. Use narrow, permission-specific regexes. For example,
+`permission denied: invalid access token` does not match the full-message
+`permission denied` pattern above and is INVALID. There is no retry or assistant
+interaction during probes.
 
 | Expected | Observed | Verdict / reason |
 |---|---|---|

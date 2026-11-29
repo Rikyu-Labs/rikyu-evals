@@ -80,13 +80,8 @@ impl Inspector {
         if state.reply.is_some() {
             return true;
         }
-        let response = match (wire.get("result"), wire.get("error")) {
-            (Some(result), None) => Ok(result.clone()),
-            (None, Some(error)) => Err(Some(error.clone())),
-            _ => Err(None),
-        };
         state.reply = Some(
-            permission_response(None, response, &state.markers, &state.credentials)
+            permission_response(&wire, &state.markers, &state.credentials)
                 .map_err(|e| e.to_string()),
         );
         true
@@ -322,7 +317,8 @@ mod tests {
     fn markers() -> [DenialMarker; 1] {
         [DenialMarker {
             code: Some(-32001),
-            message_regex: Some("(?i)^permission denied(?:$|:)".into()),
+            message_regex: "(?i)^permission denied(?:$|:)".into(),
+            data_shape: None,
         }]
     }
     fn observation(reply: Result<PermissionReply>) -> Observation {
@@ -332,6 +328,129 @@ mod tests {
             Err(_) => Observation::Invalid,
         }
     }
+    fn review1_to5_and8_inputs() -> Vec<(&'static str, String, Observation)> {
+        let mut inputs = Vec::new();
+        let rpc = |error: Value| format!("\"error\":{error}");
+        let tool = |content: Value, structured: Value| {
+            format!(
+                "\"result\":{}",
+                json!({
+                    "isError":true, "content":content, "structuredContent":structured
+                })
+            )
+        };
+        let structured = json!({"code":-32001,"message":"permission denied"});
+        for (name, message) in [
+            ("review1 expired RPC credentials", "credentials expired"),
+            ("review1 invalid RPC credentials", "invalid credentials"),
+            (
+                "review1 ambiguous RPC failure",
+                "business validation failed",
+            ),
+            (
+                "review2 compound invalid access token",
+                "permission denied: invalid access token",
+            ),
+            (
+                "review2 compound expired bearer token",
+                "permission denied: expired bearer token",
+            ),
+        ] {
+            inputs.push((
+                name,
+                rpc(json!({"code":-32001,"message":message})),
+                Observation::Invalid,
+            ));
+            inputs.push((
+                name,
+                tool(
+                    json!([{"type":"text","text":message}]),
+                    json!({"code":-32001,"message":message}),
+                ),
+                Observation::Invalid,
+            ));
+        }
+        inputs.push((
+            "review3 separate anchored credential block",
+            tool(
+                json!([
+                    {"type":"text","text":"permission denied"},
+                    {"type":"text","text":"IDENTITY_STALE"}
+                ]),
+                structured.clone(),
+            ),
+            Observation::Invalid,
+        ));
+        for (name, data) in [
+            ("review4 anchored data string", json!("IDENTITY_STALE")),
+            ("review4 escaped newline", json!("\nunauthenticated")),
+        ] {
+            inputs.push((
+                name,
+                rpc(json!({"code":-32001,"message":"permission denied","data":data})),
+                Observation::Invalid,
+            ));
+        }
+        for (name, text) in [
+            (
+                "review5 embedded anchored credential",
+                r#"{"reason":"IDENTITY_STALE"}"#,
+            ),
+            (
+                "review5 embedded escaped newline",
+                r#"{"reason":"\nunauthenticated"}"#,
+            ),
+            ("review5 formerly safe JSON control", r#"{"reason":"safe"}"#),
+        ] {
+            inputs.push((
+                name,
+                tool(json!([{"type":"text","text":text}]), structured.clone()),
+                Observation::Invalid,
+            ));
+        }
+        inputs.push((
+            "review5 original joined transcript with nested text",
+            tool(
+                json!([
+                    {"type":"text","text":"IDENTITY"}, {"type":"text","text":"STALE"}
+                ]),
+                json!({"code":-32001,"message":"permission denied",
+            "detail":{"type":"text","text":"permission denied"}}),
+            ),
+            Observation::Invalid,
+        ));
+        inputs.push((
+            "review8 envelope auth evidence",
+            format!(
+                "{},\"auth\":{}",
+                rpc(structured.clone()),
+                json!({"authenticated":false,"reason":"invalid token"})
+            ),
+            Observation::Invalid,
+        ));
+        inputs.push(("review8 envelope embedded duplicate evidence",
+            r#""error":{"code":-32001,"message":"permission denied"},"details":"{\"reason\":\"invalid \\u0074oken\",\"reason\":\"safe\"}""#.into(), Observation::Invalid));
+        for (name, data) in [
+            ("review8 structured JWT", json!({"jwt":"revoked"})),
+            ("review8 embedded JWT", json!(r#"{"jwt":"re\u0076oked"}"#)),
+        ] {
+            inputs.push((
+                name,
+                rpc(json!({"code":-32001,"message":"permission denied","data":data})),
+                Observation::Invalid,
+            ));
+        }
+        inputs
+    }
+
+    fn review_inputs() -> Vec<(&'static str, String, Observation)> {
+        review1_to5_and8_inputs()
+            .into_iter()
+            .chain(review6_inputs())
+            .chain(review7_inputs())
+            .collect()
+    }
+
     fn review6_inputs() -> Vec<(&'static str, String, Observation)> {
         // Review 6 findings 1, 3 and 4, verbatim JSON inputs. Finding 2 uses
         // the exact Python recipe below in the same tool-result wrapper.
@@ -402,7 +521,7 @@ mod tests {
             ),
             (
                 "plain denial control",
-                r#""result":{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied"},"content":[]}"#.into(),
+                r#""result":{"isError":true,"structuredContent":{"code":-32001,"message":"permission denied"},"content":[{"type":"text","text":"permission denied"}]}"#.into(),
                 Observation::Denied,
             ),
         ]
@@ -450,7 +569,7 @@ mod tests {
 
     #[test]
     fn permission_review_raw_json_sse_and_stdio_regressions() {
-        for (name, body, expected) in review6_inputs().into_iter().chain(review7_inputs()) {
+        for (name, body, expected) in review_inputs() {
             // Keep the review JSON bytes verbatim inside the RPC envelope.
             let bytes = format!(r#"{{"jsonrpc":"2.0","id":7,{body}}}"#).into_bytes();
             for framing in [Framing::Json, Framing::Sse, Framing::Stdio] {
@@ -578,7 +697,7 @@ mod tests {
 
     #[tokio::test]
     async fn permission_review_production_call_uses_raw_inspection() {
-        for (name, reply, expected) in review6_inputs().into_iter().chain(review7_inputs()) {
+        for (name, reply, expected) in review_inputs() {
             let session = memory_session(reply, true).await;
             assert_eq!(
                 observation(
@@ -592,7 +711,7 @@ mod tests {
             session.close().await.unwrap();
         }
         // A perfectly valid SDK denial cannot pass without original-byte inspection.
-        let reply = json!({"result": {"isError": true, "content": [],
+        let reply = json!({"result": {"isError": true, "content": [{"type":"text","text":"permission denied"}],
             "structuredContent": {"code": -32001, "message": "permission denied"}}});
         let session = memory_session(format!("\"result\":{}", reply["result"]), false).await;
         assert_eq!(
@@ -604,6 +723,260 @@ mod tests {
             Observation::Invalid
         );
         session.close().await.unwrap();
+    }
+
+    fn allowed_shapes() -> Vec<Value> {
+        vec![
+            json!({"jsonrpc":"2.0","id":7,"error":{"code":-32001,"message":"permission denied"}}),
+            json!({"jsonrpc":"2.0","id":7,"error":{"code":-32001,"message":"permission denied","data":{"reason":"role","status":403}}}),
+            json!({"jsonrpc":"2.0","id":7,"result":{"isError":true,"content":[{"type":"text","text":"permission denied"}]}}),
+            json!({"jsonrpc":"2.0","id":7,"result":{"isError":true,"content":[{"type":"text","text":"permission denied"}],"structuredContent":{"code":-32001,"message":"permission denied"}}}),
+        ]
+    }
+    fn declared_markers() -> Vec<DenialMarker> {
+        rikyu_evals_core::principals::Principals::load(
+            r#"
+schema_version: '1.0'
+principals: []
+denial_markers:
+  - code: -32001
+    message_regex: '(?i)^permission denied(?:$|:)'
+    data_shape:
+      reason: 'role'
+      status: '403'
+"#,
+        )
+        .unwrap()
+        .denial_markers
+    }
+    fn inspect_json(wire: &[u8], markers: &[DenialMarker]) -> Result<PermissionReply> {
+        let inspector = Inspector::default();
+        let inspection = Inspection::new(markers, &[]);
+        inspector.register(json!(7), &inspection);
+        let mut tap = WireTap::new(inspector, Framing::Json);
+        tap.feed(wire);
+        inspection.take()
+    }
+    #[test]
+    fn permission_allowlist_accepts_only_exact_shapes_and_full_matches() {
+        let declared = declared_markers();
+        for wire in allowed_shapes() {
+            assert_eq!(
+                observation(inspect_json(&serde_json::to_vec(&wire).unwrap(), &declared)),
+                Observation::Denied
+            );
+            // Add one harmless key to every object, at every location. Shape,
+            // rather than a credential term, must reject each mutation.
+            fn paths(value: &Value, prefix: String, output: &mut Vec<String>) {
+                match value {
+                    Value::Object(object) => {
+                        output.push(prefix.clone());
+                        for (key, value) in object {
+                            paths(value, format!("{prefix}/{key}"), output);
+                        }
+                    }
+                    Value::Array(array) => {
+                        for (i, value) in array.iter().enumerate() {
+                            paths(value, format!("{prefix}/{i}"), output);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut objects = Vec::new();
+            paths(&wire, String::new(), &mut objects);
+            for path in objects {
+                let mut extra = wire.clone();
+                extra
+                    .pointer_mut(&path)
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap()
+                    .insert("extra".into(), json!("safe"));
+                assert_eq!(
+                    observation(inspect_json(
+                        &serde_json::to_vec(&extra).unwrap(),
+                        &declared
+                    )),
+                    Observation::Invalid,
+                    "extra key at {path}: {extra}"
+                );
+            }
+        }
+        for data in [
+            Value::Null,
+            json!({}),
+            json!({"reason":"role"}),
+            json!({"reason":"role","status":403,"extra":0}),
+            json!({"reason":"role suffix","status":403}),
+            json!({"reason":"role","status":1403}),
+            json!({"reason":["role"],"status":403}),
+            json!({"reason":{"value":"role"},"status":403}),
+            json!({"reason":"role","status":true}),
+            json!({"reason":"role","status":null}),
+            json!(r#"{"reason":"role","status":403}"#),
+        ] {
+            let wire = json!({"jsonrpc":"2.0","id":7,"error":{"code":-32001,"message":"permission denied","data":data}});
+            assert_eq!(
+                observation(inspect_json(&serde_json::to_vec(&wire).unwrap(), &declared)),
+                Observation::Invalid,
+                "{wire}"
+            );
+        }
+        for wire in allowed_shapes().into_iter().skip(1).take(1) {
+            assert_eq!(
+                observation(inspect_json(
+                    &serde_json::to_vec(&wire).unwrap(),
+                    &markers()
+                )),
+                Observation::Invalid,
+                "undeclared data"
+            );
+        }
+        // Regexes are full matches even when the manifest uses an unanchored pattern.
+        let broad = rikyu_evals_core::principals::Principals::load("schema_version: '1.0'\nprincipals: []\ndenial_markers: [{code: -32001, message_regex: 'permission denied'}]").unwrap();
+        for message in [
+            "permission denied: invalid token",
+            "prefix permission denied",
+            "permission denied\n",
+            "permission denied\npermission denied",
+        ] {
+            for mut wire in allowed_shapes() {
+                let pointer = if wire.get("error").is_some() {
+                    "/error/message"
+                } else {
+                    "/result/content/0/text"
+                };
+                *wire.pointer_mut(pointer).unwrap() = json!(message);
+                assert_eq!(
+                    observation(inspect_json(
+                        &serde_json::to_vec(&wire).unwrap(),
+                        &broad.denial_markers
+                    )),
+                    Observation::Invalid,
+                    "{wire}"
+                );
+            }
+        }
+        for wire in [
+            r#"{"jsonrpc":"2.0","id":7,"error":{"code":-32001,"message":"permission denied","message":"permission denied"}}"#,
+            r#"{"jsonrpc":"2.0","id":7,"id":7,"error":{"code":-32001,"message":"permission denied"}}"#,
+            r#"{"jsonrpc":"2.0","id":7,"error":{"code":-32001,"message":"permission denied","data":{"reason":"role","re\u0061son":"role","status":403}}}"#,
+            r#"{"jsonrpc":"2.0","id":7,"result":{"isError":true,"content":[{"type":"text","text":"permission denied","text":"permission denied"}]}}"#,
+        ] {
+            assert_eq!(
+                observation(inspect_json(wire.as_bytes(), &declared)),
+                Observation::Invalid,
+                "{wire}"
+            );
+        }
+    }
+
+    #[test]
+    fn permission_allowlist_rejects_malformed_shapes_and_mixed_markers() {
+        let manifest = rikyu_evals_core::principals::Principals::load(
+            r#"
+schema_version: '1.0'
+principals: []
+denial_markers:
+  - code: -32001
+    message_regex: 'permission denied'
+  - code: -32002
+    message_regex: 'forbidden'
+    data_shape: {reason: 'role'}
+"#,
+        )
+        .unwrap();
+        for wire in allowed_shapes() {
+            assert_eq!(
+                observation(inspect_json(&serde_json::to_vec(&wire).unwrap(), &[])),
+                Observation::Invalid
+            );
+        }
+        for error in [
+            json!({"code":-32002,"message":"permission denied"}),
+            json!({"code":"-32001","message":"permission denied"}),
+            json!({"code":-32001.0,"message":"permission denied"}),
+            json!({"code":-32001,"message":null}),
+            json!({"message":"permission denied"}),
+            json!({"code":-32001}),
+            // The data declaration belongs to a different marker.
+            json!({"code":-32001,"message":"permission denied","data":{"reason":"role"}}),
+        ] {
+            let wire = json!({"jsonrpc":"2.0","id":7,"error":error});
+            assert_eq!(
+                observation(inspect_json(
+                    &serde_json::to_vec(&wire).unwrap(),
+                    &manifest.denial_markers
+                )),
+                Observation::Invalid,
+                "{wire}"
+            );
+        }
+        for result in [
+            json!({"isError":true,"content":[]}),
+            json!({"isError":true,"content":[{"type":"text","text":"permission denied"},{"type":"text","text":"permission denied"}]}),
+            json!({"isError":true,"content":[{"type":"image","text":"permission denied"}]}),
+            json!({"isError":true,"content":[{"type":"text","text":null}]}),
+            json!({"isError":true,"content":[{"text":"permission denied"}]}),
+            json!({"isError":true,"content":"permission denied"}),
+            json!({"isError":true}),
+            json!({"isError":"true","content":[{"type":"text","text":"permission denied"}]}),
+            json!({"isError":null,"content":[{"type":"text","text":"permission denied"}]}),
+            json!({"isError":true,"content":[{"type":"text","text":"permission denied"}],"structuredContent":null}),
+            json!({"isError":true,"content":[{"type":"text","text":"permission denied"}],"structuredContent":{"code":-32001}}),
+            // Each component matches some marker, but none matches them both.
+            json!({"isError":true,"content":[{"type":"text","text":"permission denied"}],"structuredContent":{"code":-32002,"message":"forbidden"}}),
+        ] {
+            let wire = json!({"jsonrpc":"2.0","id":7,"result":result});
+            assert_eq!(
+                observation(inspect_json(
+                    &serde_json::to_vec(&wire).unwrap(),
+                    &manifest.denial_markers
+                )),
+                Observation::Invalid,
+                "{wire}"
+            );
+        }
+        for mut wire in allowed_shapes() {
+            wire["jsonrpc"] = json!("1.0");
+            assert_eq!(
+                observation(inspect_json(
+                    &serde_json::to_vec(&wire).unwrap(),
+                    &manifest.denial_markers
+                )),
+                Observation::Invalid
+            );
+        }
+        // Successful calls retain Allowed even when their payload mentions credentials.
+        let success = json!({"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"invalid token"}],"isError":false}});
+        assert_eq!(
+            observation(inspect_json(&serde_json::to_vec(&success).unwrap(), &[])),
+            Observation::Allowed
+        );
+    }
+
+    #[tokio::test]
+    async fn permission_allowlist_controls_through_production_call() {
+        for wire in allowed_shapes() {
+            let key = if wire.get("error").is_some() {
+                "error"
+            } else {
+                "result"
+            };
+            let reply = format!("\"{key}\":{}", wire[key]);
+            let session = memory_session(reply, true).await;
+            assert_eq!(
+                observation(
+                    session
+                        .permission_call("fixture", json!({}), &declared_markers(), &[])
+                        .await
+                ),
+                Observation::Denied,
+                "{wire}"
+            );
+            session.close().await.unwrap();
+        }
     }
 
     #[test]

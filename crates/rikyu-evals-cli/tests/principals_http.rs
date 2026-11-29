@@ -58,7 +58,7 @@ fn inputs(path: &Path, intent: &str) -> (std::path::PathBuf, std::path::PathBuf)
     )
     .unwrap();
     let manifest = path.join("principals.yaml");
-    fs::write(&manifest, "schema_version: '1.0'\nprincipals: [{id: viewer, headers_env: VIEWER_HEADERS}, {id: admin, headers_file: admin.headers}]\ndenial_markers: [{code: -32001, message_regex: '^denied '}, {message_regex: '^permission denied '}]\n").unwrap();
+    fs::write(&manifest, "schema_version: '1.0'\nprincipals: [{id: viewer, headers_env: VIEWER_HEADERS}, {id: admin, headers_file: admin.headers}]\ndenial_markers: [{code: -32001, message_regex: '^denied .*$'}, {message_regex: '^permission denied .*$'}]\n").unwrap();
     fs::write(
         path.join("admin.headers"),
         format!("Authorization: Bearer {ADMIN}\n"),

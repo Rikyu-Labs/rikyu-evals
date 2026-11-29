@@ -296,6 +296,11 @@ fn empty_manifest_keeps_plan_bytes_and_write_refusal_precedes_credentials() {
 #[test]
 fn denial_markers_are_closed_validated_and_optional() {
     for markers in [
+        "[{code: -32001}]",
+        "[{message_regex: denied, data_shape: {reason: '['}}]",
+        "[{message_regex: denied, data_shape: {reason: ''}}]",
+        "[{message_regex: denied, data_shape: {reason: 42}}]",
+        "[{message_regex: denied, data_shape: []}]",
         "[{}]",
         "[{message_regex: '['}]",
         "[{message_regex: ''}]",
@@ -309,38 +314,19 @@ fn denial_markers_are_closed_validated_and_optional() {
             .is_err()
         );
     }
-    let manifest = Principals::load("schema_version: '1.0'\nprincipals: []\ndenial_markers: [{code: -32001}, {message_regex: '^permission denied$'}, {code: -32002, message_regex: '^forbidden$'}]").unwrap();
-    use rikyu_evals_core::principals::confirmed_denial;
-    assert!(confirmed_denial(
-        &manifest.denial_markers,
-        &manifest.credential_markers,
-        Some(-32001),
-        "role blocked"
-    ));
-    assert!(confirmed_denial(
-        &manifest.denial_markers,
-        &manifest.credential_markers,
-        None,
-        "permission denied"
-    ));
-    assert!(confirmed_denial(
-        &manifest.denial_markers,
-        &manifest.credential_markers,
-        Some(-32002),
-        "forbidden"
-    ));
-    assert!(!confirmed_denial(
-        &manifest.denial_markers,
-        &manifest.credential_markers,
-        Some(-32002),
-        "business failure"
-    ));
-    assert!(!confirmed_denial(
-        &[],
-        &[],
-        Some(-32001),
-        "permission denied"
-    ));
+    let manifest = Principals::load("schema_version: '1.0'\nprincipals: []\ndenial_markers: [{code: -32001, message_regex: '^permission denied$'}, {message_regex: '^forbidden$'}]").unwrap();
+    let marker = &manifest.denial_markers[0];
+    assert!(marker.matches_code(-32001));
+    assert!(!marker.matches_code(-32002));
+    assert!(marker.matches_message("permission denied"));
+    assert!(!marker.matches_message("permission denied: invalid token"));
+    assert!(manifest.denial_markers[1].matches_message("forbidden"));
+    assert!(
+        Principals::load("schema_version: '1.0'\nprincipals: []")
+            .unwrap()
+            .denial_markers
+            .is_empty()
+    );
 }
 
 #[test]

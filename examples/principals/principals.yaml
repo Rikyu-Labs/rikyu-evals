@@ -6,6 +6,6 @@ principals:
   - id: admin
     headers_env: RIKYU_ADMIN_HEADERS
 
-# Synthetic denial text only; the default recognises only tool HTTP 403.
+# Synthetic full-message denial allowlist; no denial is recognised by default.
 denial_markers:
   - message_regex: '^permission denied$'

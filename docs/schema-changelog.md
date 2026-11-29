@@ -150,10 +150,13 @@ permission-bearing cases INVALID (`principal_evidence_missing`). S0 groups by
 principal/intent/variant with five trials per role per side per cell, and rejects
 incomplete role batches. Legacy unlabelled report bytes are unchanged.
 
-Principal manifest 1.0 adds optional `denial_markers` (integer `code` and/or
-`message_regex`; fields within a marker AND, markers OR). Its conservative default
-is empty: no denial is confirmed without a marker. Authentication markers in any
-decoded string of the complete RPC error/tool result override configured denials;
+Principal manifest 1.0 adds optional `denial_markers` with required full-message
+`message_regex`, optional integer `code` and optional `data_shape` (exact RPC data
+keys mapped to full-value regexes for strings/numbers). Constraints within a marker
+AND, markers OR. The default is empty. Denied requires an exact raw JSON-RPC error
+or single-text-block tool-error shape; extra keys, undeclared data and duplicate
+JSON members are INVALID. See [the allowlist invariant](principals.md). Credential
+detection labels INVALID diagnostics only and cannot establish or veto Denied.
 HTTP failures (including 401/403), transport failures and unrecognised errors are INVALID.
 Release 1.0 rejects permission-bearing cases and principal evidence/configuration,
 including plans and cached/current rows, until a release contract for roles exists.

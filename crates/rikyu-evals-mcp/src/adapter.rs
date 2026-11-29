@@ -146,7 +146,7 @@ impl Session {
                 .await?,
         )?)
     }
-    /// Only manifest-declared error markers, without credential evidence, confirm a denial.
+    /// Only exact manifest-declared raw response shapes confirm a denial.
     pub async fn permission_call(
         &self,
         name: &str,
@@ -427,161 +427,124 @@ impl StdioServer {
     }
 }
 
-// Ordinary object/array traversal does not consume the embedded decode budget.
-const PERMISSION_JSON_DECODE_DEPTH: usize = 4;
-const PERMISSION_JSON_MAX_BYTES: usize = 64 * 1024;
-
-struct PermissionEvidence {
-    strings: Vec<String>,
-    credential: bool,
+/// Exact keys are checked on the raw Value, before SDK types can discard fields.
+fn exact_keys(value: &Value, keys: &[&str]) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.len() == keys.len() && keys.iter().all(|key| object.contains_key(*key))
+    })
 }
 
-/// Inspect original strings, embedded JSON and the decoded original transcript.
-/// Incomplete inspection is an error, never evidence of absent credentials.
-fn permission_error_strings(
-    value: &Value,
-    credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
-    code: Option<i64>,
-) -> Result<PermissionEvidence> {
-    fn visit(
-        value: &Value,
-        decode_depth: usize,
-        evidence: &mut PermissionEvidence,
-        credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
-        code: Option<i64>,
-    ) -> Result<()> {
-        match value {
-            Value::String(text) => {
-                evidence.strings.push(text.clone());
-                evidence.strings.extend(text.lines().map(str::to_owned));
-                if text.len() > PERMISSION_JSON_MAX_BYTES {
-                    return Err("probe credential inspection size limit".into());
-                }
-                // Plain messages (including "permission denied") are terminal
-                // text. A JSON-looking string must decode, even if malformed.
-                let json_candidate = text.trim_start().starts_with(['{', '[', '"']);
-                let decoded = json::from_slice(text.as_bytes());
-                match decoded {
-                    Ok(decoded) => {
-                        if decode_depth >= PERMISSION_JSON_DECODE_DEPTH {
-                            return Err("probe credential inspection decode depth limit".into());
-                        }
-                        visit(
-                            &decoded,
-                            decode_depth + 1,
-                            evidence,
-                            credential_markers,
-                            code,
-                        )?;
-                    }
-                    Err(_) if json_candidate => {
-                        return Err("probe credential inspection JSON decode failure".into());
-                    }
-                    Err(_) => {
-                        // A plain multiline message may still contain a JSON
-                        // candidate on one line. Do not let its text prefix hide
-                        // escaped credentials or structured authentication flags.
-                        for line in text.lines().filter(|line| *line != text) {
-                            if line.trim_start().starts_with(['{', '[', '"']) {
-                                visit(
-                                    &Value::String(line.to_owned()),
-                                    decode_depth,
-                                    evidence,
-                                    credential_markers,
-                                    code,
-                                )?;
-                            }
-                        }
-                    }
-                }
-            }
-            Value::Array(values) => {
-                for value in values {
-                    visit(value, decode_depth, evidence, credential_markers, code)?;
-                }
-            }
-            Value::Object(values) => {
-                for (key, value) in values {
-                    let key_lower = key.to_ascii_lowercase();
-                    let credential_key = key_lower.contains("auth")
-                        || rikyu_evals_core::principals::authentication_error(
-                            credential_markers,
-                            code,
-                            key,
-                        );
-                    let auth_status =
-                        matches!(key_lower.as_str(), "status" | "http_status" | "code")
-                            && matches!(value.as_f64(), Some(401.0 | 407.0));
-                    evidence.credential |= credential_key || auth_status;
-                    visit(value, decode_depth, evidence, credential_markers, code)?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
+fn denial_error(value: &Value, marker: &rikyu_evals_core::principals::DenialMarker) -> bool {
+    exact_keys(value, &["code", "message"])
+        && value["code"]
+            .as_i64()
+            .is_some_and(|code| marker.matches_code(code))
+        && value["message"]
+            .as_str()
+            .is_some_and(|message| marker.matches_message(message))
+}
+
+fn denial_tool(value: &Value, marker: &rikyu_evals_core::principals::DenialMarker) -> bool {
+    if value["isError"] != true
+        || !(exact_keys(value, &["content", "isError"])
+            || exact_keys(value, &["content", "isError", "structuredContent"]))
+    {
+        return false;
     }
-    let mut evidence = PermissionEvidence {
-        strings: Vec::new(),
-        credential: false,
+    let Some(content) = value["content"].as_array() else {
+        return false;
     };
-    if let Some(content) = value.get("content").and_then(Value::as_array) {
-        let texts: Vec<_> = content
-            .iter()
-            .filter(|block| block["type"] == "text")
-            .filter_map(|block| block.get("text").and_then(Value::as_str))
-            .collect();
-        // This exact transcript is an additional source, including embedded JSON.
-        // Never assemble arbitrary harvested leaves into synthetic messages.
-        visit(
-            &Value::String(texts.join("\n")),
-            0,
-            &mut evidence,
-            credential_markers,
-            code,
-        )?;
-    }
-    visit(value, 0, &mut evidence, credential_markers, code)?;
-    Ok(evidence)
+    content.len() == 1
+        && exact_keys(&content[0], &["type", "text"])
+        && content[0]["type"] == "text"
+        && content[0]["text"]
+            .as_str()
+            .is_some_and(|text| marker.matches_message(text))
+        && value
+            .get("structuredContent")
+            .is_none_or(|structured| denial_error(structured, marker))
 }
 
+/// This is the sole Denied path. Every part must match the SAME manifest marker.
 fn permission_response(
-    status: Option<u16>,
-    response: std::result::Result<Value, Option<Value>>,
+    wire: &Value,
     markers: &[rikyu_evals_core::principals::DenialMarker],
     credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
 ) -> Result<PermissionReply> {
-    if status == Some(401) {
-        return Err("probe authentication failed (HTTP 401)".into());
-    }
-    if status.is_some_and(|s| !(200..300).contains(&s)) {
-        return Err("probe HTTP failure".into());
-    }
-    let (code, value) = match response {
-        Ok(value) if value["isError"] != true => return Ok(PermissionReply::Allowed(value)),
-        Ok(value) => {
-            // Normalization validates the tool result and selects its code only.
-            // It must not contribute additional message candidates.
-            let normalized = rikyu_evals_core::normalize_result(&value)?;
-            let code = normalized.value.get("code").and_then(Value::as_i64);
-            (code, value)
+    if wire["jsonrpc"] == "2.0" {
+        if exact_keys(wire, &["jsonrpc", "id", "result"]) {
+            let result = &wire["result"];
+            if result.is_object() && result.get("isError").is_none_or(|flag| flag == false) {
+                return Ok(PermissionReply::Allowed(result.clone()));
+            }
+            if markers.iter().any(|marker| denial_tool(result, marker)) {
+                return Ok(PermissionReply::Denied);
+            }
+        } else if exact_keys(wire, &["jsonrpc", "id", "error"]) {
+            let error = &wire["error"];
+            if markers.iter().any(|marker| {
+                // data is optional, but its presence requires a declared exact shape.
+                if exact_keys(error, &["code", "message"]) {
+                    denial_error(error, marker)
+                } else if exact_keys(error, &["code", "message", "data"]) {
+                    error["code"]
+                        .as_i64()
+                        .is_some_and(|code| marker.matches_code(code))
+                        && error["message"]
+                            .as_str()
+                            .is_some_and(|message| marker.matches_message(message))
+                        && marker.matches_data(&error["data"])
+                } else {
+                    false
+                }
+            }) {
+                return Ok(PermissionReply::Denied);
+            }
         }
-        Err(Some(error)) => (error.get("code").and_then(Value::as_i64), error),
-        Err(None) => return Err("probe transport or protocol failure".into()),
-    };
-    let evidence = permission_error_strings(&value, credential_markers, code)?;
-    let messages = evidence.strings;
-    if evidence.credential
-        || messages.iter().any(|message| {
-            rikyu_evals_core::principals::authentication_error(credential_markers, code, message)
-        })
-    {
-        return Err("probe authentication error".into());
     }
-    if messages.iter().any(|message| {
-        rikyu_evals_core::principals::confirmed_denial(markers, credential_markers, code, message)
-    }) {
-        Ok(PermissionReply::Denied)
+    // Diagnostics run only AFTER allowlist rejection and cannot affect Denied.
+    let code = wire["error"]["code"]
+        .as_i64()
+        .or_else(|| wire["result"]["structuredContent"]["code"].as_i64());
+    if credential_diagnostic(wire, credential_markers, code, 0) {
+        Err("probe credential error".into())
     } else {
-        Err("probe unrecognised or authentication error".into())
+        Err("probe unrecognised error".into())
+    }
+}
+
+/// Bounded best-effort diagnostics, including embedded strings. No denial candidates.
+fn credential_diagnostic(
+    value: &Value,
+    markers: &[rikyu_evals_core::principals::CredentialMarker],
+    code: Option<i64>,
+    depth: usize,
+) -> bool {
+    use rikyu_evals_core::principals::authentication_error;
+    match value {
+        Value::String(text) => {
+            authentication_error(markers, code, text)
+                || text
+                    .lines()
+                    .any(|line| authentication_error(markers, code, line))
+                || (depth < 4
+                    && text.len() <= 64 * 1024
+                    && json::from_slice(text.as_bytes()).is_ok_and(|decoded| {
+                        credential_diagnostic(&decoded, markers, code, depth + 1)
+                    }))
+        }
+        Value::Array(values) => values
+            .iter()
+            .any(|v| credential_diagnostic(v, markers, code, depth)),
+        Value::Object(values) => values.iter().any(|(key, value)| {
+            let key_lower = key.to_ascii_lowercase();
+            key_lower.contains("auth")
+                || key_lower.contains("jwt")
+                || authentication_error(markers, code, key)
+                || (matches!(key_lower.as_str(), "status" | "http_status" | "code")
+                    && matches!(value.as_f64(), Some(401.0 | 407.0)))
+                || credential_diagnostic(value, markers, code, depth)
+        }),
+        _ => false,
     }
 }

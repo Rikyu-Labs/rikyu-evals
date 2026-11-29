@@ -1,7 +1,7 @@
 // WHY: principal labels and permission policy are portable; credentials stay in the execution layer.
 use crate::{Case, loader::version, yaml};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -37,7 +37,7 @@ impl Principals {
         )?;
         let manifest: Self = serde_json::from_value(raw).map_err(|e| format!("principals: {e}"))?;
         for marker in &manifest.denial_markers {
-            marker.validate("denial")?;
+            marker.validate()?;
         }
         for marker in &manifest.credential_markers {
             marker.validate("credential")?;
@@ -107,7 +107,7 @@ pub fn assess(
     }
 }
 
-/// Both fields, when present, must match an MCP/tool error.
+/// Both fields, when present, must match a credential diagnostic.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ErrorMarker {
@@ -116,7 +116,59 @@ pub struct ErrorMarker {
     #[serde(default)]
     pub message_regex: Option<String>,
 }
-pub type DenialMarker = ErrorMarker;
+/// A denial allowlist entry. Regexes match the entire message or data value.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DenialMarker {
+    #[serde(default)]
+    pub code: Option<i64>,
+    pub message_regex: String,
+    /// Exact RPC error.data keys; values must be strings or numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_shape: Option<BTreeMap<String, String>>,
+}
+
+fn full_regex(pattern: &str) -> Result<regex::Regex, String> {
+    if pattern.trim().is_empty() {
+        return Err("denial regex must be nonempty".into());
+    }
+    regex::Regex::new(&format!(r"\A(?:{pattern})\z")).map_err(|_| "invalid denial regex".into())
+}
+
+impl DenialMarker {
+    fn validate(&self) -> Result<(), String> {
+        full_regex(&self.message_regex)?;
+        if let Some(shape) = &self.data_shape {
+            for pattern in shape.values() {
+                full_regex(pattern)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn matches_message(&self, message: &str) -> bool {
+        full_regex(&self.message_regex).is_ok_and(|regex| regex.is_match(message))
+    }
+    pub fn matches_code(&self, code: i64) -> bool {
+        self.code.is_none_or(|expected| expected == code)
+    }
+    pub fn matches_data(&self, data: &serde_json::Value) -> bool {
+        let (Some(shape), Some(object)) = (&self.data_shape, data.as_object()) else {
+            return false;
+        };
+        object.len() == shape.len()
+            && shape.iter().all(|(key, pattern)| {
+                let Some(value) = object.get(key) else {
+                    return false;
+                };
+                let text = match value {
+                    serde_json::Value::String(text) => text.clone(),
+                    serde_json::Value::Number(number) => number.to_string(),
+                    _ => return false,
+                };
+                full_regex(pattern).is_ok_and(|regex| regex.is_match(&text))
+            })
+    }
+}
 pub type CredentialMarker = ErrorMarker;
 
 impl ErrorMarker {
@@ -142,21 +194,7 @@ impl ErrorMarker {
                 .is_none_or(|p| regex::Regex::new(p).unwrap().is_match(message))
     }
 }
-/// Authentication markers override configured denials. Unknown failures remain invalid.
-pub fn confirmed_denial(
-    markers: &[DenialMarker],
-    credential_markers: &[CredentialMarker],
-    code: Option<i64>,
-    message: &str,
-) -> bool {
-    if authentication_error(credential_markers, code, message) {
-        return false;
-    }
-    markers.iter().any(|m| m.matches(code, message))
-}
-
-/// Substring-style defaults are deliberately conservative, including inside longer words.
-/// The adapter checks every candidate with this guard before accepting any denial.
+/// Diagnostic credential detection only. It never establishes or vetoes Denied.
 pub fn authentication_error(
     markers: &[CredentialMarker],
     code: Option<i64>,
