@@ -1,0 +1,8 @@
+# WHY: pin release build and smoke images; absent pins must block offline builds.
+# Build the corresponding Dockerfiles from these pinned base images.
+build-musl-base=rust@sha256:f87aa870663e2b57ec8c69de82c7eedf7383bee987eef7612c0359635eaadb41
+smoke=debian@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+build-musl=sha256:b38e086686f68d580f9a8a4c254ddd999d0119fb99c8b1bca9642378415a682a
+glibc-decoy-base=rust@sha256:5e2214abe154fe26e39f64488952e5c991eeed1d6d6da7cc8381ae83927f0cfc
+glibc-decoy=sha256:fbf71c8178aff4ec7d204afe66cbad593bbec872af4410d2811f0cddeef806e1
+openssl-decoy=sha256:1a6134d83519b0b4f540858f44990c857035b037e128d793b856f617e330a9d7

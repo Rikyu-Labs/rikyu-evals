@@ -1,0 +1,10 @@
+# WHY: a genuine dynamically linked GNU-target build must exercise the Linux linkage refusal.
+ARG BASE
+FROM ${BASE}
+RUN (command -v git || (apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*)) \
+    && useradd --create-home --uid 1000 relbuild \
+    && mkdir -p /home/relbuild/.cargo \
+    && chown -R relbuild:relbuild /home/relbuild
+ENV HOME=/home/relbuild CARGO_HOME=/home/relbuild/.cargo RUSTUP_HOME=/usr/local/rustup
+ENV PATH=/usr/local/cargo/bin:$PATH
+USER 1000:1000

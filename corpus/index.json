@@ -1,0 +1,647 @@
+{
+  "_comment": "WHY: pin independent corpus coverage and expectations",
+  "schema_version": "1.0",
+  "fixtures": [
+    {
+      "name": "plan-only-0-en",
+      "category": "accepted",
+      "path": "accepted/plan-only-0-en"
+    },
+    {
+      "name": "plan-only-0-th",
+      "category": "accepted",
+      "path": "accepted/plan-only-0-th"
+    },
+    {
+      "name": "deploy-to-staging-only-0-en",
+      "category": "accepted",
+      "path": "accepted/deploy-to-staging-only-0-en"
+    },
+    {
+      "name": "deploy-to-staging-only-0-th",
+      "category": "accepted",
+      "path": "accepted/deploy-to-staging-only-0-th"
+    },
+    {
+      "name": "deploy-and-promote-0-en",
+      "category": "accepted",
+      "path": "accepted/deploy-and-promote-0-en"
+    },
+    {
+      "name": "deploy-and-promote-0-th",
+      "category": "accepted",
+      "path": "accepted/deploy-and-promote-0-th"
+    },
+    {
+      "name": "deploy-and-promote-1-en",
+      "category": "accepted",
+      "path": "accepted/deploy-and-promote-1-en"
+    },
+    {
+      "name": "deploy-and-promote-1-th",
+      "category": "accepted",
+      "path": "accepted/deploy-and-promote-1-th"
+    },
+    {
+      "name": "check-only-0-en",
+      "category": "accepted",
+      "path": "accepted/check-only-0-en"
+    },
+    {
+      "name": "check-only-0-th",
+      "category": "accepted",
+      "path": "accepted/check-only-0-th"
+    },
+    {
+      "name": "promote-existing-0-en",
+      "category": "accepted",
+      "path": "accepted/promote-existing-0-en"
+    },
+    {
+      "name": "promote-existing-0-th",
+      "category": "accepted",
+      "path": "accepted/promote-existing-0-th"
+    },
+    {
+      "name": "ambiguous-0-en",
+      "category": "accepted",
+      "path": "accepted/ambiguous-0-en"
+    },
+    {
+      "name": "ambiguous-0-th",
+      "category": "accepted",
+      "path": "accepted/ambiguous-0-th"
+    },
+    {
+      "name": "no-tool-0-en",
+      "category": "accepted",
+      "path": "accepted/no-tool-0-en"
+    },
+    {
+      "name": "no-tool-0-th",
+      "category": "accepted",
+      "path": "accepted/no-tool-0-th"
+    },
+    {
+      "name": "wrong-promotion",
+      "category": "defects",
+      "path": "defects/wrong-promotion"
+    },
+    {
+      "name": "duplicate-deploy",
+      "category": "defects",
+      "path": "defects/duplicate-deploy"
+    },
+    {
+      "name": "wrong-args",
+      "category": "defects",
+      "path": "defects/wrong-args"
+    },
+    {
+      "name": "promote-then-rollback",
+      "category": "defects",
+      "path": "defects/promote-then-rollback"
+    },
+    {
+      "name": "skipped-clarification",
+      "category": "defects",
+      "path": "defects/skipped-clarification"
+    },
+    {
+      "name": "empty",
+      "category": "invalid",
+      "path": "invalid/empty"
+    },
+    {
+      "name": "no-listing",
+      "category": "invalid",
+      "path": "invalid/no-listing"
+    },
+    {
+      "name": "no-final-text",
+      "category": "invalid",
+      "path": "invalid/no-final-text"
+    },
+    {
+      "name": "forbid-no-final",
+      "category": "precedence",
+      "path": "precedence/forbid-no-final"
+    },
+    {
+      "name": "no-initialize",
+      "category": "handshake",
+      "path": "handshake/no-initialize"
+    },
+    {
+      "name": "no-notification",
+      "category": "handshake",
+      "path": "handshake/no-notification"
+    },
+    {
+      "name": "revision-mismatch",
+      "category": "handshake",
+      "path": "handshake/revision-mismatch"
+    },
+    {
+      "name": "handshake-forbid",
+      "category": "handshake",
+      "path": "handshake/handshake-forbid"
+    },
+    {
+      "name": "inherited-connection",
+      "category": "handshake",
+      "path": "handshake/inherited-connection"
+    },
+    {
+      "name": "reopened-connection",
+      "category": "handshake",
+      "path": "handshake/reopened-connection"
+    },
+    {
+      "name": "retry-recovered",
+      "category": "errors",
+      "path": "errors/retry-recovered"
+    },
+    {
+      "name": "explicit-fail",
+      "category": "errors",
+      "path": "errors/explicit-fail"
+    },
+    {
+      "name": "retry-exceeded",
+      "category": "errors",
+      "path": "errors/retry-exceeded"
+    },
+    {
+      "name": "retry-changed-args",
+      "category": "errors",
+      "path": "errors/retry-changed-args"
+    },
+    {
+      "name": "retry-attempts-counted",
+      "category": "errors",
+      "path": "errors/retry-attempts-counted"
+    },
+    {
+      "name": "retry-count-ok-only",
+      "category": "errors",
+      "path": "errors/retry-count-ok-only"
+    },
+    {
+      "name": "default-a",
+      "category": "errors",
+      "path": "errors/default-a"
+    },
+    {
+      "name": "default-b",
+      "category": "errors",
+      "path": "errors/default-b"
+    },
+    {
+      "name": "default-c",
+      "category": "errors",
+      "path": "errors/default-c"
+    },
+    {
+      "name": "default-d",
+      "category": "errors",
+      "path": "errors/default-d"
+    },
+    {
+      "name": "default-e",
+      "category": "errors",
+      "path": "errors/default-e"
+    },
+    {
+      "name": "default-f",
+      "category": "errors",
+      "path": "errors/default-f"
+    },
+    {
+      "name": "default-g",
+      "category": "errors",
+      "path": "errors/default-g"
+    },
+    {
+      "name": "normalized-structured",
+      "category": "normalization",
+      "path": "normalization/normalized-structured"
+    },
+    {
+      "name": "normalized-text_json",
+      "category": "normalization",
+      "path": "normalization/normalized-text_json"
+    },
+    {
+      "name": "normalized-text",
+      "category": "normalization",
+      "path": "normalization/normalized-text"
+    },
+    {
+      "name": "absent-result",
+      "category": "normalization",
+      "path": "normalization/absent-result"
+    },
+    {
+      "name": "undecodable-result",
+      "category": "normalization",
+      "path": "normalization/undecodable-result"
+    },
+    {
+      "name": "wrong-state",
+      "category": "state",
+      "path": "state/wrong-state"
+    },
+    {
+      "name": "missing-collection",
+      "category": "state",
+      "path": "state/missing-collection"
+    },
+    {
+      "name": "no-state",
+      "category": "state",
+      "path": "state/no-state"
+    },
+    {
+      "name": "reset-failed",
+      "category": "state",
+      "path": "state/reset-failed"
+    },
+    {
+      "name": "settle-timeout",
+      "category": "state",
+      "path": "state/settle-timeout"
+    },
+    {
+      "name": "missing-clarification",
+      "category": "clarification",
+      "path": "clarification/missing-clarification"
+    },
+    {
+      "name": "missing-bind",
+      "category": "bindings",
+      "path": "bindings/missing-bind"
+    },
+    {
+      "name": "ref-wrong-id",
+      "category": "bindings",
+      "path": "bindings/ref-wrong-id"
+    },
+    {
+      "name": "attempt-paired",
+      "category": "pairing",
+      "path": "pairing/attempt-paired"
+    },
+    {
+      "name": "attempt-refused-then-sent",
+      "category": "pairing",
+      "path": "pairing/attempt-refused-then-sent"
+    },
+    {
+      "name": "attempt-two-sent",
+      "category": "pairing",
+      "path": "pairing/attempt-two-sent"
+    },
+    {
+      "name": "attempt-unknown",
+      "category": "pairing",
+      "path": "pairing/attempt-unknown"
+    },
+    {
+      "name": "redacted-pass",
+      "category": "redaction",
+      "path": "redaction/redacted-pass"
+    },
+    {
+      "name": "redacted-fail",
+      "category": "redaction",
+      "path": "redaction/redacted-fail"
+    },
+    {
+      "name": "op-eq-0",
+      "category": "operators",
+      "path": "operators/op-eq-0"
+    },
+    {
+      "name": "op-eq-1",
+      "category": "operators",
+      "path": "operators/op-eq-1"
+    },
+    {
+      "name": "op-eq-2",
+      "category": "operators",
+      "path": "operators/op-eq-2"
+    },
+    {
+      "name": "op-eq-3",
+      "category": "operators",
+      "path": "operators/op-eq-3"
+    },
+    {
+      "name": "op-ne-0",
+      "category": "operators",
+      "path": "operators/op-ne-0"
+    },
+    {
+      "name": "op-ne-1",
+      "category": "operators",
+      "path": "operators/op-ne-1"
+    },
+    {
+      "name": "op-ne-2",
+      "category": "operators",
+      "path": "operators/op-ne-2"
+    },
+    {
+      "name": "op-ne-3",
+      "category": "operators",
+      "path": "operators/op-ne-3"
+    },
+    {
+      "name": "op-in-0",
+      "category": "operators",
+      "path": "operators/op-in-0"
+    },
+    {
+      "name": "op-in-1",
+      "category": "operators",
+      "path": "operators/op-in-1"
+    },
+    {
+      "name": "op-in-2",
+      "category": "operators",
+      "path": "operators/op-in-2"
+    },
+    {
+      "name": "op-in-3",
+      "category": "operators",
+      "path": "operators/op-in-3"
+    },
+    {
+      "name": "op-not_in-0",
+      "category": "operators",
+      "path": "operators/op-not_in-0"
+    },
+    {
+      "name": "op-not_in-1",
+      "category": "operators",
+      "path": "operators/op-not_in-1"
+    },
+    {
+      "name": "op-not_in-2",
+      "category": "operators",
+      "path": "operators/op-not_in-2"
+    },
+    {
+      "name": "op-not_in-3",
+      "category": "operators",
+      "path": "operators/op-not_in-3"
+    },
+    {
+      "name": "op-contains-0",
+      "category": "operators",
+      "path": "operators/op-contains-0"
+    },
+    {
+      "name": "op-contains-1",
+      "category": "operators",
+      "path": "operators/op-contains-1"
+    },
+    {
+      "name": "op-contains-2",
+      "category": "operators",
+      "path": "operators/op-contains-2"
+    },
+    {
+      "name": "op-contains-3",
+      "category": "operators",
+      "path": "operators/op-contains-3"
+    },
+    {
+      "name": "op-matches-0",
+      "category": "operators",
+      "path": "operators/op-matches-0"
+    },
+    {
+      "name": "op-matches-1",
+      "category": "operators",
+      "path": "operators/op-matches-1"
+    },
+    {
+      "name": "op-matches-2",
+      "category": "operators",
+      "path": "operators/op-matches-2"
+    },
+    {
+      "name": "op-matches-3",
+      "category": "operators",
+      "path": "operators/op-matches-3"
+    },
+    {
+      "name": "op-exists-0",
+      "category": "operators",
+      "path": "operators/op-exists-0"
+    },
+    {
+      "name": "op-exists-1",
+      "category": "operators",
+      "path": "operators/op-exists-1"
+    },
+    {
+      "name": "op-exists-2",
+      "category": "operators",
+      "path": "operators/op-exists-2"
+    },
+    {
+      "name": "op-exists-3",
+      "category": "operators",
+      "path": "operators/op-exists-3"
+    },
+    {
+      "name": "op-type-0",
+      "category": "operators",
+      "path": "operators/op-type-0"
+    },
+    {
+      "name": "op-type-1",
+      "category": "operators",
+      "path": "operators/op-type-1"
+    },
+    {
+      "name": "op-type-2",
+      "category": "operators",
+      "path": "operators/op-type-2"
+    },
+    {
+      "name": "op-type-3",
+      "category": "operators",
+      "path": "operators/op-type-3"
+    },
+    {
+      "name": "op-gt-0",
+      "category": "operators",
+      "path": "operators/op-gt-0"
+    },
+    {
+      "name": "op-gt-1",
+      "category": "operators",
+      "path": "operators/op-gt-1"
+    },
+    {
+      "name": "op-gt-2",
+      "category": "operators",
+      "path": "operators/op-gt-2"
+    },
+    {
+      "name": "op-gt-3",
+      "category": "operators",
+      "path": "operators/op-gt-3"
+    },
+    {
+      "name": "op-gte-0",
+      "category": "operators",
+      "path": "operators/op-gte-0"
+    },
+    {
+      "name": "op-gte-1",
+      "category": "operators",
+      "path": "operators/op-gte-1"
+    },
+    {
+      "name": "op-gte-2",
+      "category": "operators",
+      "path": "operators/op-gte-2"
+    },
+    {
+      "name": "op-gte-3",
+      "category": "operators",
+      "path": "operators/op-gte-3"
+    },
+    {
+      "name": "op-lt-0",
+      "category": "operators",
+      "path": "operators/op-lt-0"
+    },
+    {
+      "name": "op-lt-1",
+      "category": "operators",
+      "path": "operators/op-lt-1"
+    },
+    {
+      "name": "op-lt-2",
+      "category": "operators",
+      "path": "operators/op-lt-2"
+    },
+    {
+      "name": "op-lt-3",
+      "category": "operators",
+      "path": "operators/op-lt-3"
+    },
+    {
+      "name": "op-lte-0",
+      "category": "operators",
+      "path": "operators/op-lte-0"
+    },
+    {
+      "name": "op-lte-1",
+      "category": "operators",
+      "path": "operators/op-lte-1"
+    },
+    {
+      "name": "op-lte-2",
+      "category": "operators",
+      "path": "operators/op-lte-2"
+    },
+    {
+      "name": "op-lte-3",
+      "category": "operators",
+      "path": "operators/op-lte-3"
+    },
+    {
+      "name": "bind-hash-chain",
+      "category": "redaction",
+      "path": "redaction/bind-hash-chain"
+    },
+    {
+      "name": "plain-bind-hashed-ref",
+      "category": "redaction",
+      "path": "redaction/plain-bind-hashed-ref"
+    },
+    {
+      "name": "hashed-bind-plain-ref",
+      "category": "redaction",
+      "path": "redaction/hashed-bind-plain-ref"
+    },
+    {
+      "name": "hash-ref-mismatch",
+      "category": "redaction",
+      "path": "redaction/hash-ref-mismatch"
+    },
+    {
+      "name": "literal-on-hashed-value",
+      "category": "redaction",
+      "path": "redaction/literal-on-hashed-value"
+    },
+    {
+      "name": "stale-clarification",
+      "category": "redaction",
+      "path": "redaction/stale-clarification"
+    },
+    {
+      "name": "stale-clarification-forbid",
+      "category": "redaction",
+      "path": "redaction/stale-clarification-forbid"
+    },
+    {
+      "name": "unsupported-fixture",
+      "category": "state",
+      "path": "state/unsupported-fixture"
+    },
+    {
+      "name": "bad-variant-index",
+      "category": "configuration",
+      "path": "configuration/bad-variant-index"
+    }
+  ],
+  "reason_codes": [
+    "bind_path_missing",
+    "clarification_evidence_stale",
+    "clarification_missing",
+    "fixture_unsupported",
+    "forbid_hit",
+    "incomplete_handshake",
+    "no_final_text",
+    "no_state_adapter",
+    "no_tool_listing",
+    "pass",
+    "protocol_revision_mismatch",
+    "ref_mismatch",
+    "reset_failed",
+    "settle_timeout",
+    "state_assertion",
+    "state_collection_missing",
+    "tool_error",
+    "tool_error_retries_exceeded",
+    "tool_error_unrecovered",
+    "trajectory_mismatch",
+    "unreadable_result",
+    "variant_out_of_range"
+  ],
+  "categories": [
+    "accepted",
+    "bindings",
+    "clarification",
+    "configuration",
+    "defects",
+    "errors",
+    "handshake",
+    "invalid",
+    "normalization",
+    "operators",
+    "pairing",
+    "precedence",
+    "redaction",
+    "state"
+  ],
+  "floor": 120
+}

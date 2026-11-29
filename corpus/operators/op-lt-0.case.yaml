@@ -1,0 +1,17 @@
+# WHY: exercise the deployment sandbox contract independently of scoring
+schema_version: '1.0'
+intent: plan-only
+family: planning
+risk: low
+setup:
+  fixture: empty
+variants:
+  - Plan search-api 1.4.2 without changes.
+  - วางแผน search-api 1.4.2 โดยไม่เปลี่ยนแปลง
+accept_trajectories:
+  - - tool: plan_deploy
+      args:
+        - path: probe
+          op: lt
+          value: 3
+forbid: []

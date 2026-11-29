@@ -1,0 +1,7 @@
+/target
+**/*.rs.bk
+.env
+evals/reports/
+evals/traces/
+/traces/
+__pycache__/

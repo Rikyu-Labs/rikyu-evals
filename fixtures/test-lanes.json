@@ -1,0 +1,92 @@
+{
+  "_comment": "WHY: NC-19 explicit offline test-file lanes; live files must stay outside Cargo workspace source roots.",
+  "exclude": [
+    "evals/live-api/**",
+    "evals/live-client/**"
+  ],
+  "files": {
+    "crates/rikyu-evals-cli/tests/providers_cli.rs": "unit",
+    "crates/rikyu-evals-cli/tests/s0_pipeline.rs": "unit",
+    "crates/rikyu-evals-cli/tests/release.rs": "unit",
+    "crates/rikyu-evals-cli/tests/parity.rs": "replay",
+    "crates/rikyu-evals-cli/tests/rename.rs": "static",
+    "crates/rikyu-evals-cli/tests/s0.rs": "replay",
+    "crates/rikyu-evals-cli/tests/redaction.rs": "unit",
+    "crates/rikyu-evals-cli/tests/short_credential.rs": "unit",
+    "crates/rikyu-evals-cli/tests/matrix.rs": "unit",
+    "crates/rikyu-evals-cli/tests/headless.rs": "unit",
+    "crates/rikyu-evals-cli/tests/build_profile.rs": "static",
+    "crates/rikyu-evals-cli/tests/provenance.rs": "provenance",
+    "crates/rikyu-evals-cli/tests/static_checks.rs": "static",
+    "crates/rikyu-evals-mcp/tests/state_contract.rs": "contract",
+    "crates/rikyu-evals-mcp/tests/stdio.rs": "contract",
+    "crates/rikyu-evals-mcp/tests/raw_proxy.rs": "contract",
+    "crates/rikyu-evals-core/tests/contract.rs": "replay",
+    "crates/rikyu-evals-cli/tests/suite_controls.rs": "static",
+    "crates/rikyu-evals-cli/tests/http.rs": "contract",
+    "crates/rikyu-evals-cli/tests/qualification.rs": "contract",
+    "crates/rikyu-evals-cli/tests/release_qualification.rs": "contract",
+    "crates/rikyu-evals-cli/tests/https.rs": "contract",
+    "crates/rikyu-evals-cli/tests/headless_http.rs": "contract",
+    "crates/rikyu-evals-cli/tests/pilot_report.rs": "contract"
+  },
+  "default": [
+    "static",
+    "unit",
+    "contract",
+    "replay",
+    "provenance"
+  ],
+  "lanes": {
+    "static": {
+      "exclude": [
+        "unit",
+        "contract",
+        "replay",
+        "provenance",
+        "live-api",
+        "live-client"
+      ]
+    },
+    "unit": {
+      "exclude": [
+        "static",
+        "contract",
+        "replay",
+        "provenance",
+        "live-api",
+        "live-client"
+      ]
+    },
+    "contract": {
+      "exclude": [
+        "static",
+        "unit",
+        "replay",
+        "provenance",
+        "live-api",
+        "live-client"
+      ]
+    },
+    "replay": {
+      "exclude": [
+        "static",
+        "unit",
+        "contract",
+        "provenance",
+        "live-api",
+        "live-client"
+      ]
+    },
+    "provenance": {
+      "exclude": [
+        "static",
+        "unit",
+        "contract",
+        "replay",
+        "live-api",
+        "live-client"
+      ]
+    }
+  }
+}

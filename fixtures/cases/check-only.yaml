@@ -1,0 +1,25 @@
+# WHY: exercise the deployment sandbox contract independently of scoring
+schema_version: '1.0'
+intent: check-only
+family: inspection
+risk: low
+setup:
+  fixture: staged-deployment
+variants:
+  - Check dep-seed-1 without changing it.
+  - ตรวจสอบ dep-seed-1 โดยไม่เปลี่ยนแปลง
+accept_trajectories:
+  - - tool: get_deployment
+      args:
+        - path: deployment_id
+          op: eq
+          value: dep-seed-1
+forbid:
+  - match:
+      tool: deploy
+  - match:
+      tool: promote
+  - match:
+      tool: deploy_and_promote
+  - match:
+      tool: rollback

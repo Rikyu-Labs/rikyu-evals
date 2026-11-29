@@ -1,0 +1,13 @@
+# Path: /build/rikyu-evals/target/aarch64-apple-darwin/release/deps/rikyu_evals-7f1734530ff092e2
+# Arch: arm64
+# Object files:
+[  0] linker synthesized
+[  1] /build/rikyu-evals/target/aarch64-apple-darwin/release/deps/rustcS3pFpM/symbols.o
+[  2] /build/rikyu-evals/target/aarch64-apple-darwin/release/deps/rikyu_evals-7f1734530ff092e2.rikyu_evals.eaaa1122e09893b7-cgu.00.rcgu.o
+[  3] /build/rikyu-evals/target/aarch64-apple-darwin/release/deps/rikyu_evals-7f1734530ff092e2.rikyu_evals.eaaa1122e09893b7-cgu.01.rcgu.o
+[ 31] /build/rikyu-evals/target/aarch64-apple-darwin/release/deps/libtempfile-35407ed5933df064.rlib(tempfile-35407ed5933df064.tempfile.e06ab5493ad98039-cgu.0.rcgu.o)
+[ 32] /build/rikyu-evals/target/aarch64-apple-darwin/release/deps/libtempfile-35407ed5933df064.rlib(tempfile-35407ed5933df064.tempfile.e06ab5493ad98039-cgu.1.rcgu.o)
+[134] /build/rikyu-evals/target/aarch64-apple-darwin/release/deps/libring-968d518f1fc55853.rlib(ring-968d518f1fc55853.ring.d40cec20110fb3f5-cgu.01.rcgu.o)
+[149] /build/rikyu-evals/target/aarch64-apple-darwin/release/deps/libring-968d518f1fc55853.rlib(b9fed4bd5e786284-curve25519.o)
+[540] /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/lib/libSystem.tbd
+# Sections:

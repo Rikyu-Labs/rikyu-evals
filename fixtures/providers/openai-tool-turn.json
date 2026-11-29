@@ -1,0 +1,21 @@
+{
+  "choices": [
+    {
+      "finish_reason": "tool_calls",
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "use-1",
+            "type": "function",
+            "function": {
+              "name": "deploy",
+              "arguments": "{\"service\":\"search-api\",\"version\":\"1.4.2\"}"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

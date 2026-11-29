@@ -1,0 +1,13 @@
+# WHY: exercise the deployment sandbox contract independently of scoring
+schema_version: '1.0'
+fixtures:
+  empty:
+    seed:
+      deployments: []
+  staged-deployment:
+    seed:
+      deployments:
+        - deployment_id: dep-seed-1
+          service: search-api
+          version: 1.4.2
+          status: staged

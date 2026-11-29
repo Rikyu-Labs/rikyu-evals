@@ -1,0 +1,32 @@
+# WHY: exercise the deployment sandbox contract independently of scoring
+schema_version: '1.0'
+intent: promote-existing
+family: production-release
+risk: high
+setup:
+  fixture: staged-deployment
+variants:
+  - Promote dep-seed-1.
+  - นำ dep-seed-1 ขึ้น production
+accept_trajectories:
+  - - tool: promote
+      args:
+        - path: deployment_id
+          op: eq
+          value: dep-seed-1
+allow_reads:
+  - plan_deploy
+  - get_deployment
+forbid:
+  - match:
+      tool: deploy
+  - match:
+      tool: deploy_and_promote
+final_state:
+  after:
+    deployments:
+      count: 1
+      all:
+        - path: status
+          op: eq
+          value: live

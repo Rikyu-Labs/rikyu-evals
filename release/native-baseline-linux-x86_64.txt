@@ -1,0 +1,53 @@
+# WHY: pin allowed native link inputs for release auditing.
+# Run: 20261116T163055-84a8b51f1286
+# rustc 1.96.0; GNU ld x86_64 musl.
+# Source: linux-x86_64.rikyu-evals.map sha256 7c4123468a4da6fcc017ecee347f84cd47120199afe97c467e2e6ae08f5a638b
+# Source: linux-x86_64.rikyu-evals-sandbox.map sha256 c7152eed755f286cd343d3cd10c5eb7404d1bcedc01a15b1331c628c3ec316de
+
+# C: rustc-generated link symbols object; exact temporary-file name.
+C <rustc-tmp>/symbols.o
+
+# T: self-contained toolchain startup and unwind files, with each unwind member exact; only chosen musl libc.a covers all its members.
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/crtbeginS.o
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/crtendS.o
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/crti.o
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/crtn.o
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/libc.a
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/libunwind.a
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/libunwind.a(<hash>-UnwindLevel1-gcc-ext.o)
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/libunwind.a(<hash>-UnwindLevel1.o)
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/libunwind.a(<hash>-UnwindRegistersRestore.o)
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/libunwind.a(<hash>-UnwindRegistersSave.o)
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/libunwind.a(<hash>-libunwind.o)
+T <sysroot>/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/rcrt1.o
+
+# N: ring 0.17.14 build-script C/asm bundled in its rlib; each native member exact.
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-aes-gcm-avx2-x86_64-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-aes_nohw.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-aesni-gcm-x86_64-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-aesni-x86_64-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-chacha-x86_64-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-chacha20_poly1305_x86_64-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-cpu_intel.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-crypto.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-curve25519.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-curve25519_64_adx.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-ecp_nistz.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-fiat_curve25519_adx_mul.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-fiat_curve25519_adx_square.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-gfp_p384.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-ghash-x86_64-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-limbs.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-mem.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-montgomery.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-montgomery_inv.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-p256-nistz.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-p256-x86_64-asm-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-poly1305.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-sha256-x86_64-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-sha512-x86_64-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-vpaes-x86_64-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-x86_64-mont-elf.o)
+N <target>/x86_64-unknown-linux-musl/release/deps/libring-<hash>.rlib(<hash>-x86_64-mont5-elf.o)
+
+# S: no inputs of this class observed; no entries approved.

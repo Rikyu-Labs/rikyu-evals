@@ -1,0 +1,176 @@
+{
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Plan a staging deployment without changing state.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "version"
+        ],
+        "type": "object"
+      },
+      "name": "plan_deploy",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "version",
+          "summary"
+        ]
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Create a new staged deployment. Does not promote to production.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "version"
+        ],
+        "type": "object"
+      },
+      "name": "deploy"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Promote an existing staged deployment to production. Errors unless staged.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "deployment_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment_id"
+        ],
+        "type": "object"
+      },
+      "name": "promote"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Create one deployment and promote it to production in one call.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "version"
+        ],
+        "type": "object"
+      },
+      "name": "deploy_and_promote"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Return a live deployment to staged. Errors unless live.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "deployment_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment_id"
+        ],
+        "type": "object"
+      },
+      "name": "rollback"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Inspect a deployment without changing state.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "deployment_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_deployment"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+# WHY: GNU ld provides genuine per-link maps with the pinned musl toolchain.
+ARG BASE
+FROM ${BASE}
+RUN apk add --no-cache musl-dev gcc binutils git \
+    && adduser -D -u 1000 relbuild \
+    && mkdir -p /home/relbuild/.cargo \
+    && chown -R relbuild:relbuild /home/relbuild
+ENV HOME=/home/relbuild CARGO_HOME=/home/relbuild/.cargo RUSTUP_HOME=/usr/local/rustup
+ENV PATH=/usr/local/cargo/bin:$PATH
+USER 1000:1000

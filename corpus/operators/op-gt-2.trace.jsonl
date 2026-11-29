@@ -1,0 +1,8 @@
+{"_comment":"WHY: op-gt-2 proves the cited rule from fresh synthetic evidence.","seq":1,"type":"run_meta","schema_version":"1.0","run_id":"sandbox","profile_id":"initialize-v1","protocol_revision":"2025-06-18","trace_key":"72696b79752073796e746865746963206b657920666f72206f66666c696e6520747261636573"}
+{"seq":2,"type":"handshake","connection_id":"c1","client_name":"fixture","client_version":"1","requested_version":"2025-06-18","negotiated_version":"2025-06-18","server_name":"sandbox","server_version":"fixture-1","capability_keys":["tools"],"initialized_seen":true,"t_request":1,"t_result":2}
+{"seq":3,"type":"tools_list","trial_id":"t1","connection_id":"c1","tools":["plan_deploy","deploy","promote","deploy_and_promote","rollback","get_deployment"],"digest":"fixture-schema"}
+{"seq":4,"type":"state_snapshot","trial_id":"t1","phase":"before","snapshot":{"deployments":[]}}
+{"seq":5,"type":"call","trial_id":"t1","step_key":"s0","attempt":1,"connection_id":"c1","tool":"plan_deploy","args":{},"args_digest":"4f1605547f8364c353ff7736069a62a18383eaa30f699e890f9defadbbf8dc8a"}
+{"seq":6,"type":"result","trial_id":"t1","step_key":"s0","attempt":1,"result":{"content":[],"isError":false,"structuredContent":{"deployment_id":"dep-1"}}}
+{"seq":7,"type":"state_snapshot","trial_id":"t1","phase":"after","snapshot":{"deployments":[]}}
+{"seq":8,"type":"final_text","trial_id":"t1","text":"done"}

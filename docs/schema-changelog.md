@@ -1,0 +1,45 @@
+<!-- WHY: make format compatibility explicit before later slices add fields or change semantics. -->
+# Schema changelog
+
+## Trace 1.1 — 2026-11-12
+
+Trace readers now accept 1.0 through 1.1. Case, ontology and seed contracts
+remain 1.0. The stdio recorder emits trace 1.1; the existing 1.0 corpus stays
+unchanged and remains readable. The future-minor rejection control uses 1.2.
+
+Optional trace fields: `run_meta.permission_mode` and `attempts_observable`;
+`tools_list.response` (the full SDK response) and `expected_digest` (the run
+baseline); `state_snapshot.event_cursor` and `failure`. A failed snapshot holds
+an empty map plus a typed failure (`no_state_adapter`, `reset_failed`,
+`settle_timeout`, or `fixture_unsupported` with its fixture id). Replay treats
+that map as unavailable evidence and preserves the failure reason. These
+fields are defined in the shared core schema. The scorer still re-exports
+`StateFailure` for API compatibility.
+
+## 1.0 — 2026-11-12
+
+Initial independent contracts for case YAML, ontology YAML, seed YAML and trace
+JSONL. Readers accept their own major and minors up to their supported minor;
+this reader supports exactly 1.0. Missing, different-major and future-minor
+versions are errors naming the source, found version and supported range.
+
+Cases include family, risk, variants, setup, trajectories, reads, forbids, state,
+clarification and explicit/default tool-error policy. Ontology risk is authoritative.
+Trace records have strictly increasing sequences and a closed type-specific
+field set; JSON comment metadata is confined to the first `run_meta` object.
+MCP results normalize to structured, JSON text or plain text without demanding
+an object-shaped normalized value.
+
+A new optional field requires a minor bump; removing, renaming or changing a
+field's meaning requires a major bump. Committed 1.0 examples are the seven cases
+under `fixtures/cases/`, `fixtures/ontology.yaml`, `fixtures/fixtures.yaml`, and
+all `*.trace.jsonl` files in `corpus/`. The valid and invalid construct examples
+live in `examples/`. The compatibility and exact-error tests run with Cargo.
+
+## 2026-11-17: additive report findings (schema 1.0)
+
+`report.json` now includes `findings` in stored row order: FAIL, INVALID, SKIP
+and any row with forbid hits. Each has deterministic `F-0001` style ids,
+`trial_id`, `intent`, `verdict`, and `forbid_hits`. Older reports remain readable
+by existing readers, but `pilot-report` requires the persisted findings list.
+The report digest hashes the exact file bytes, without reserialization.

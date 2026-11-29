@@ -1,0 +1,5 @@
+# Public vendor name and generic identifiers only; no source repository was consulted.
+flowaccount
+journal
+invoice
+ledger

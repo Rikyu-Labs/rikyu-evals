@@ -1,0 +1,6 @@
+# WHY: retain real static OpenSSL members without adding native libraries to the release image.
+ARG BASE
+FROM ${BASE}
+USER root
+RUN apk add --no-cache openssl-libs-static
+USER 1000:1000

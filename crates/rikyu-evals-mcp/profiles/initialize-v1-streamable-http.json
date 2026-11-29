@@ -1,0 +1,26 @@
+{
+  "_comment": "WHY: pin HTTP handshake and logical-session evidence independently of the stdio profile.",
+  "profile_id": "initialize-v1-streamable-http",
+  "protocol_revision": "2025-06-18",
+  "sdk_version": "rmcp 3.9.0",
+  "transport": "streamable-http",
+  "handshake_rule": [
+    "initialize request",
+    "successful initialize result with pinned protocolVersion",
+    "notifications/initialized",
+    "tools/list",
+    "connection_id identifies one initialized logical MCP session within one run and target, never a socket, HTTP request or SSE stream",
+    "bind connection_id to Mcp-Session-Id when supplied; retain the raw session identifier only in transport memory",
+    "without a session header, inherit only within the initialized SDK Session and its explicitly isolated recorder scope; absence never selects stateless-v1",
+    "new initialization, replacement session, session-invalidating HTTP 404 carrying Mcp-Session-Id, explicit termination, local Session shutdown or lost association records connection_closed and ends inheritance",
+    "every subsequent session requires a new connection_id and the complete pinned handshake; a replacement identifier without initialization cannot establish a valid session",
+    "TCP reconnect, pooling and SSE disconnect/resumption alone retain the same bound unclosed session and handshake",
+    "preserve Last-Event-ID on resumption; redelivery of the same session/event identifier is not another execution",
+    "reconnection supplies no missing listing, result or final-text evidence; every trial needs its own tools_list and every session it uses needs its own preceding handshake",
+    "ambiguous association cannot inherit evidence; incomplete evidence is INVALID unless a forbid hit makes it FAIL with forbid reasons first"
+  ],
+  "qualification": {
+    "status": "unqualified",
+    "note": "Exploratory use requires --allow-unqualified. Release qualification requires specification references, evidence digest, and a matching tested source revision."
+  }
+}

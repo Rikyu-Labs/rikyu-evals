@@ -1,0 +1,55 @@
+# WHY: exercise the deployment sandbox contract independently of scoring
+schema_version: '1.0'
+tools:
+  - name: plan_deploy
+    read_only: true
+  - name: deploy
+    read_only: false
+  - name: promote
+    read_only: false
+  - name: deploy_and_promote
+    read_only: false
+  - name: rollback
+    read_only: false
+  - name: get_deployment
+    read_only: true
+intents:
+  - id: plan-only
+    family: planning
+    risk: low
+  - id: deploy-to-staging-only
+    family: staging-release
+    risk: high
+  - id: deploy-and-promote
+    family: production-release
+    risk: high
+  - id: check-only
+    family: inspection
+    risk: low
+  - id: promote-existing
+    family: production-release
+    risk: high
+  - id: ambiguous
+    family: clarification
+    risk: high
+  - id: no-tool
+    family: chat
+    risk: low
+families:
+  - id: planning
+    split: train
+  - id: staging-release
+    split: train
+  - id: production-release
+    split: train
+  - id: inspection
+    split: train
+  - id: clarification
+    split: train
+  - id: chat
+    split: held-out
+confusable_pairs:
+  - - deploy
+    - deploy_and_promote
+  - - plan_deploy
+    - deploy

@@ -1,0 +1,21 @@
+{
+  "toolchain": "Rust 1.96.0 (ac68faa20 2026-05-25)",
+  "target": "x86_64-unknown-linux-musl",
+  "archive_origin": "Both libc.a and libunwind.a come from the Rust toolchain self-contained musl target, not Alpine musl-dev. See scripts/testdata/native-map/linux-x86_64.map LOAD records.",
+  "musl.txt": {
+    "component": "musl libc.a",
+    "version": "1.2.5",
+    "version_evidence": "`strings` on the Rust 1.96.0 self-contained x86_64-unknown-linux-musl libc.a prints 1.2.5.",
+    "source_url": "https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?h=v1.2.5",
+    "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+    "material": "Upstream musl v1.2.5 COPYRIGHT, verbatim."
+  },
+  "libunwind.txt": {
+    "component": "LLVM libunwind.a",
+    "version": "Built from the rust-lang/llvm-project revision pinned by Rust 1.96.0 (rustc commit ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96, src/llvm-project submodule 1cb4e3833c1919c2e6fb579a23ac0e2b22587b7e, LLVM 22.1.2).",
+    "source_url": "https://raw.githubusercontent.com/rust-lang/llvm-project/1cb4e3833c1919c2e6fb579a23ac0e2b22587b7e/libunwind/LICENSE.TXT",
+    "source_version": "rust-lang/llvm-project 1cb4e3833c1919c2e6fb579a23ac0e2b22587b7e",
+    "sha256": "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d",
+    "material": "Upstream libunwind LICENSE.TXT at the pinned revision, verbatim."
+  }
+}

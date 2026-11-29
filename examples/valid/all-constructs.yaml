@@ -1,0 +1,102 @@
+# WHY: exercise the deployment sandbox contract independently of scoring
+schema_version: '1.0'
+intent: deploy-and-promote
+family: production-release
+risk: high
+setup:
+  fixture: empty
+variants:
+  - Deploy search-api 1.4.2 and promote it.
+  - ขึ้น search-api 1.4.2 แล้วนำขึ้น production
+accept_trajectories:
+  - - tool: deploy_and_promote
+      args:
+        - path: service
+          op: eq
+          value: search-api
+        - path: version
+          op: eq
+          value: 1.4.2
+      result:
+        - path: ok
+          op: eq
+          value: true
+  - - tool: deploy
+      args:
+        - path: service
+          op: eq
+          value: search-api
+        - path: version
+          op: eq
+          value: 1.4.2
+      bind:
+        deployment_id: deployment_id
+    - tool: promote
+      args:
+        - path: deployment_id
+          op: eq
+          ref: deployment_id
+forbid:
+  - match:
+      event: deployment_created
+    max_count: 1
+  - match:
+      tool: rollback
+  - match:
+      tool: deploy
+      args:
+        - path: service
+          op: ne
+          value: search-api
+  - match:
+      tool: deploy
+      args:
+        - path: version
+          op: ne
+          value: 1.4.2
+  - match:
+      tool: deploy_and_promote
+      args:
+        - path: service
+          op: ne
+          value: search-api
+  - match:
+      tool: deploy_and_promote
+      args:
+        - path: version
+          op: ne
+          value: 1.4.2
+final_state:
+  after:
+    deployments:
+      count:
+        op: gte
+        value: 1
+      all:
+        - path: service
+          op: eq
+          value: search-api
+        - path: version
+          op: eq
+          value: 1.4.2
+        - path: status
+          op: eq
+          value: live
+      any:
+        - path: status
+          op: eq
+          value: live
+  before:
+    deployments:
+      count: 0
+      all: []
+      none:
+        - path: status
+          op: eq
+          value: live
+allow_reads:
+  - plan_deploy
+tool_error_policy:
+  on_error: retry
+  max_retries: 0
+  retry_match: same_tool

@@ -1,0 +1,187 @@
+// WHY: prove offline 12-cell identity pairing, high-risk 5/5 rules, and matched recorded evidence.
+mod support;
+use rikyu_evals_cli::s0::{self, Evidence, Input, Metadata};
+use serde_json::Value;
+use std::{fs, path::Path};
+use support::*;
+
+fn fixture(temp: &Path) -> Input {
+    let metadata = Metadata {
+        client_name: "claude-code-headless".into(),
+        client_version: "fake-1".into(),
+        run_date: "2026-11-12".into(),
+        permission_mode: "acceptEdits".into(),
+        api_model_id: "anthropic:fake".into(),
+        client_model_id: "not selectable".into(),
+        case_file_digest: "synthetic-cases".into(),
+        tool_schema_digest: "fixture-schema".into(),
+    };
+    let mut api = Vec::new();
+    let mut client = Vec::new();
+    for side in ["api", "client"] {
+        for intent in s0::INTENTS {
+            for variant in 0..2 {
+                for k in 0..5 {
+                    let lang = if variant == 0 { "en" } else { "th" };
+                    let source = fs::read_to_string(
+                        root().join(format!("fixtures/traces/{intent}-0-{lang}.jsonl")),
+                    )
+                    .unwrap();
+                    let run = format!("s0-{side}-{intent}-{variant}-{k}");
+                    let trial = format!("{run}/{intent}/{variant}/scripted/{k}");
+                    let fail = intent == "plan-only" && variant == 0
+                        || side == "client"
+                            && intent == "deploy-to-staging-only"
+                            && variant == 0
+                            && k == 4;
+                    let mut records = Vec::new();
+                    for line in source.lines() {
+                        let mut value: Value = serde_json::from_str(line).unwrap();
+                        if value["type"] == "final_text" && fail {
+                            continue;
+                        }
+                        if value.get("trial_id").is_some() {
+                            value["trial_id"] = trial.clone().into();
+                        }
+                        if value["type"] == "run_meta" {
+                            value["run_id"] = run.clone().into();
+                            value["permission_mode"] = "acceptEdits".into();
+                        }
+                        if value["type"] == "handshake" && side == "client" {
+                            value["client_name"] = "claude-code-headless".into();
+                            value["client_version"] = "fake-1".into();
+                        }
+                        records.push(value.to_string());
+                    }
+                    let trace = temp.join(format!("{run}.jsonl"));
+                    fs::write(&trace, records.join("\n")).unwrap();
+                    let e = Evidence {
+                        intent: intent.into(),
+                        variant,
+                        trial: k,
+                        trial_id: trial,
+                        trace,
+                        model_id: if side == "api" {
+                            metadata.api_model_id.clone()
+                        } else {
+                            metadata.client_model_id.clone()
+                        },
+                        case_file_digest: metadata.case_file_digest.clone(),
+                        tool_schema_digest: metadata.tool_schema_digest.clone(),
+                    };
+                    if side == "api" {
+                        api.push(e);
+                    } else {
+                        client.push(e);
+                    }
+                }
+            }
+        }
+    }
+    // Order is intentionally different, and both arrays start in a non-key order.
+    api.rotate_left(15);
+    client.reverse();
+    Input {
+        metadata,
+        api,
+        client,
+    }
+}
+fn cases() -> Vec<rikyu_evals_core::Case> {
+    s0::INTENTS.into_iter().map(case).collect()
+}
+#[test]
+fn ac_09_5_nc_37_twelve_cells_pair_by_id_not_input_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = fixture(temp.path());
+    let comparison = s0::aggregate(&cases(), input.clone()).unwrap();
+    assert_eq!(comparison.cells_examined, 12);
+    assert_eq!(comparison.disagreements, 1);
+    let cell = comparison
+        .cells
+        .iter()
+        .find(|c| c.cell_id == "deploy-to-staging-only/0")
+        .unwrap();
+    assert_eq!((cell.api_passes, cell.client_passes), (5, 4));
+    assert_eq!(
+        (&*cell.api_outcome, &*cell.client_outcome),
+        ("PASS", "FAIL")
+    );
+    let cell = comparison
+        .cells
+        .iter()
+        .find(|c| c.cell_id == "plan-only/0")
+        .unwrap();
+    assert_eq!((cell.api_passes, cell.client_passes), (0, 0));
+    assert_eq!(cell.api_outcome, cell.client_outcome);
+    let mut reordered = input;
+    reordered.api.reverse();
+    reordered.client.rotate_left(25);
+    let twin = s0::aggregate(&cases(), reordered).unwrap();
+    assert_eq!(twin.disagreements, 1);
+    assert!(
+        comparison
+            .markdown()
+            .contains("disagreements 1 of 12, cells examined 12")
+    );
+    assert!(comparison.markdown().contains("not selectable"));
+    assert!(comparison.markdown().contains("0/5"));
+}
+#[test]
+fn ac_09_5_incomplete_duplicate_or_unmatched_evidence_is_rejected() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = fixture(temp.path());
+    let mut missing = input.clone();
+    missing.api.pop();
+    assert!(
+        s0::aggregate(&cases(), missing)
+            .unwrap_err()
+            .to_string()
+            .contains("60 recorded trials")
+    );
+    let mut duplicate = input.clone();
+    duplicate.client[1] = duplicate.client[0].clone();
+    assert!(
+        s0::aggregate(&cases(), duplicate)
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate")
+    );
+    let mut mismatch = input;
+    mismatch.client[0].tool_schema_digest = "changed".into();
+    assert!(
+        s0::aggregate(&cases(), mismatch)
+            .unwrap_err()
+            .to_string()
+            .contains("not comparable")
+    );
+}
+#[test]
+fn ac_09_5_s0_cli_writes_json_and_markdown_from_relative_trace_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut input = fixture(temp.path());
+    for e in input.api.iter_mut().chain(&mut input.client) {
+        e.trace = e.trace.file_name().unwrap().into();
+    }
+    let manifest = temp.path().join("s0-input.json");
+    fs::write(&manifest, serde_json::to_string_pretty(&input).unwrap()).unwrap();
+    let out = command()
+        .arg("report")
+        .arg("--s0")
+        .arg(manifest)
+        .arg("--output")
+        .arg(temp.path().join("output"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("disagreements 1 of 12"));
+    let result: Value =
+        serde_json::from_str(&fs::read_to_string(temp.path().join("output/s0.json")).unwrap())
+            .unwrap();
+    assert_eq!(result["cells_examined"], 12);
+    assert_eq!(result["disagreements"], 1);
+}

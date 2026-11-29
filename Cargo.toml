@@ -1,0 +1,11 @@
+# WHY: keep the offline scoring kernel independently consumable in a Cargo workspace.
+[workspace]
+members = ["crates/rikyu-evals-core", "crates/rikyu-evals-mcp", "crates/rikyu-evals-cli"]
+resolver = "3"
+
+# Strip symbol tables to reduce shipped binary size and implementation metadata.
+[profile.release]
+strip = "symbols"
+
+[profile.production]
+inherits = "release"

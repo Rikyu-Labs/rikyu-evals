@@ -1,0 +1,52 @@
+# WHY: pin allowed native link inputs for release auditing.
+# Run: 20261116T163055-84a8b51f1286
+# rustc 1.96.0; Apple ld arm64.
+# Source: macos-arm64.rikyu-evals.map sha256 25a753ce32485d07fa6fea383ecf14d52ad956f28bb3eb3c0ccfefe8122530ae
+# Source: macos-arm64.rikyu-evals-sandbox.map sha256 06c8c72028f0e822dabf6582d6d50f9c3902de75842f8f552b2df0d04b1fe545
+
+# C: rustc-generated link symbols object; exact temporary-file name.
+C <rustc-tmp>/symbols.o
+
+# T: no inputs of this class observed; no entries approved.
+
+# N: ring 0.17.14 build-script C/asm bundled in its rlib; each native member exact.
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-aes_nohw.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-aesv8-armx-ios64.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-aesv8-gcm-armv8-ios64.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-armv8-mont-ios64.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-chacha-armv8-ios64.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-chacha20_poly1305_armv8-ios64.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-curve25519.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-ecp_nistz.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-gfp_p384.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-ghash-neon-armv8-ios64.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-ghashv8-armx-ios64.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-limbs.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-mem.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-montgomery.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-montgomery_inv.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-p256-armv8-asm-ios64.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-p256-nistz.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-poly1305.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-sha256-armv8-ios64.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-sha512-armv8-ios64.o)
+N <target>/aarch64-apple-darwin/release/deps/libring-<hash>.rlib(<hash>-vpaes-armv8-ios64.o)
+
+# S: macOS system SDK text stubs/frameworks actually named in the object table; each path exact.
+S <sdk>/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation.tbd
+S <sdk>/System/Library/Frameworks/Security.framework/Security.tbd
+S <sdk>/usr/lib/libSystem.tbd
+S <sdk>/usr/lib/libc.tbd
+S <sdk>/usr/lib/libiconv.tbd
+S <sdk>/usr/lib/libm.tbd
+S <sdk>/usr/lib/system/libcommonCrypto.tbd
+S <sdk>/usr/lib/system/libcopyfile.tbd
+S <sdk>/usr/lib/system/libdispatch.tbd
+S <sdk>/usr/lib/system/libdyld.tbd
+S <sdk>/usr/lib/system/libsystem_c.tbd
+S <sdk>/usr/lib/system/libsystem_info.tbd
+S <sdk>/usr/lib/system/libsystem_kernel.tbd
+S <sdk>/usr/lib/system/libsystem_m.tbd
+S <sdk>/usr/lib/system/libsystem_malloc.tbd
+S <sdk>/usr/lib/system/libsystem_pthread.tbd
+S <sdk>/usr/lib/system/libunwind.tbd

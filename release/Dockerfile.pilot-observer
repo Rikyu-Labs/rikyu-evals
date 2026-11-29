@@ -1,0 +1,16 @@
+# WHY: extend the release-pinned build image without downloads. The orchestrator
+# tags the build-musl image id from images.lock and verifies that tag before use.
+# BASE may also be a registry reference pinned by digest for that exact image.
+ARG BASE=sha256:b38e086686f68d580f9a8a4c254ddd999d0119fb99c8b1bca9642378415a682a
+FROM ${BASE}
+USER root
+# Named build context: reviewed offline APK closure plus its SHA256SUMS manifest.
+COPY --from=observer-apks / /observer-apks/
+RUN cd /observer-apks \
+    && sha256sum -c SHA256SUMS \
+    && sha256sum ./*.apk | sort > /tmp/observer-apks.actual \
+    && sort SHA256SUMS | cmp - /tmp/observer-apks.actual \
+    && apk add --no-network ./*.apk \
+    && python3 --version && strace --version \
+    && rm -rf /observer-apks
+USER 1000:1000

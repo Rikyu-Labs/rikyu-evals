@@ -1,0 +1,11 @@
+{
+  "_comment": "WHY: hand-written oracle from public scoring contracts, independent of kernel output.",
+  "verdict": "INVALID",
+  "reason_code": "settle_timeout",
+  "forbid_hits": 0,
+  "rule": "docs/core-loader-scorer.md; docs/schema-changelog.md",
+  "variant": 0,
+  "trial": "t1",
+  "state_error": "settle timeout",
+  "no_state": false
+}

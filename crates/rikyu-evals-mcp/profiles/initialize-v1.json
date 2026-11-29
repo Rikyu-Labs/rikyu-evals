@@ -1,0 +1,8 @@
+{
+  "_comment": "WHY: explicitly select the qualified initialize flow rather than the SDK stateless default.",
+  "profile_id": "initialize-v1",
+  "protocol_revision": "2025-06-18",
+  "sdk_version": "rmcp 3.9.0",
+  "transport": "stdio",
+  "handshake_rule": ["initialize request", "successful initialize result with pinned protocolVersion", "notifications/initialized", "tools/list"]
+}

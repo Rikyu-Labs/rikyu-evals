@@ -1,0 +1,14 @@
+{
+  "stop_reason": "tool_use",
+  "content": [
+    {
+      "type": "tool_use",
+      "id": "use-1",
+      "name": "deploy",
+      "input": {
+        "service": "search-api",
+        "version": "1.4.2"
+      }
+    }
+  ]
+}
