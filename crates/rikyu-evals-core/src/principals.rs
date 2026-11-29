@@ -10,6 +10,8 @@ pub struct Principals {
     pub principals: Vec<Principal>,
     #[serde(default)]
     pub denial_markers: Vec<DenialMarker>,
+    #[serde(default)]
+    pub credential_markers: Vec<CredentialMarker>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -35,7 +37,10 @@ impl Principals {
         )?;
         let manifest: Self = serde_json::from_value(raw).map_err(|e| format!("principals: {e}"))?;
         for marker in &manifest.denial_markers {
-            marker.validate()?;
+            marker.validate("denial")?;
+        }
+        for marker in &manifest.credential_markers {
+            marker.validate("credential")?;
         }
         let mut ids = BTreeSet::new();
         for p in &manifest.principals {
@@ -102,45 +107,121 @@ pub fn assess(
     }
 }
 
-/// No MCP/tool error is a denial by default. Both fields, when present, must match.
+/// Both fields, when present, must match an MCP/tool error.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct DenialMarker {
+pub struct ErrorMarker {
     #[serde(default)]
     pub code: Option<i64>,
     #[serde(default)]
     pub message_regex: Option<String>,
 }
-impl DenialMarker {
-    fn validate(&self) -> Result<(), String> {
+pub type DenialMarker = ErrorMarker;
+pub type CredentialMarker = ErrorMarker;
+
+impl ErrorMarker {
+    fn validate(&self, kind: &str) -> Result<(), String> {
         if self.code.is_none() && self.message_regex.is_none() {
-            return Err("denial marker requires code and/or message_regex".into());
+            return Err(format!("{kind} marker requires code and/or message_regex"));
         }
         if let Some(pattern) = &self.message_regex {
             if pattern.trim().is_empty() {
-                return Err("denial marker message_regex must be nonempty".into());
+                return Err(format!("{kind} marker message_regex must be nonempty"));
             }
-            regex::Regex::new(pattern).map_err(|_| "invalid denial marker message_regex")?;
+            regex::Regex::new(pattern)
+                .map_err(|_| format!("invalid {kind} marker message_regex"))?;
         }
         Ok(())
     }
-}
-/// Authentication markers override configured denials. Unknown failures remain invalid.
-pub fn confirmed_denial(markers: &[DenialMarker], code: Option<i64>, message: &str) -> bool {
-    if authentication_error(code, message) {
-        return false;
-    }
-    markers.iter().any(|m| {
-        m.validate().is_ok()
-            && m.code.is_none_or(|c| Some(c) == code)
-            && m.message_regex
+    fn matches(&self, code: Option<i64>, message: &str) -> bool {
+        self.validate("error").is_ok()
+            && self.code.is_none_or(|c| Some(c) == code)
+            && self
+                .message_regex
                 .as_ref()
                 .is_none_or(|p| regex::Regex::new(p).unwrap().is_match(message))
-    })
+    }
+}
+/// Authentication markers override configured denials. Unknown failures remain invalid.
+pub fn confirmed_denial(
+    markers: &[DenialMarker],
+    credential_markers: &[CredentialMarker],
+    code: Option<i64>,
+    message: &str,
+) -> bool {
+    if authentication_error(credential_markers, code, message) {
+        return false;
+    }
+    markers.iter().any(|m| m.matches(code, message))
 }
 
 /// Shared guard also checks all error messages before matching any denial candidate.
-pub fn authentication_error(code: Option<i64>, message: &str) -> bool {
-    let auth = regex::Regex::new(r"(?i)(unauthenticated|unauthori[sz]ed|not[ _-]+authenticated|\b401\b|(?:expired|invalid|missing|revoked)[ _-]*(?:credentials?|tokens?|sessions?|jwt|api[ _-]*keys?|auth(?:entication|orization)?)|(?:credentials?|tokens?|sessions?|jwt|api[ _-]*keys?|auth(?:entication|orization)?).{0,32}(?:expired|invalid|missing|revoked)|authentication[ _-]*(?:failed|required|failure))").unwrap();
-    code == Some(401) || auth.is_match(message)
+pub fn authentication_error(
+    markers: &[CredentialMarker],
+    code: Option<i64>,
+    message: &str,
+) -> bool {
+    let auth = regex::Regex::new(concat!(
+        r"(?i)\b(?:tokens?|bearer|credentials?|authenticat\w*|unauthenticated|not[ _-]+authenticated|",
+        r"unauthori[sz]ed|expired|(?:invalid|api)[ _-]+keys?|",
+        r"sessions?[ _-]+expired|login[ _-]+required|401)\b|",
+        r"\b(?:expired|invalid|missing|revoked)[ _-]*(?:credentials?|tokens?|sessions?|jwt|api[ _-]*keys?|auth(?:entication|orization)?)\b|",
+        r"\b(?:credentials?|tokens?|sessions?|jwt|api[ _-]*keys?|auth(?:entication|orization)?).{0,32}(?:expired|invalid|missing|revoked)\b",
+    )).unwrap();
+    code == Some(401) || auth.is_match(message) || markers.iter().any(|m| m.matches(code, message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_credential_terms_are_case_insensitive_and_word_bounded() {
+        for message in [
+            "token",
+            "tokens",
+            "bearer",
+            "credential",
+            "credentials",
+            "authenticate",
+            "authenticating",
+            "authentication",
+            "authenticated",
+            "unauthenticated",
+            "unauthorized",
+            "unauthorised",
+            "expired",
+            "invalid key",
+            "api key",
+            "session expired",
+            "login required",
+            "invalid_token",
+            "not_authenticated",
+            "missing session",
+            "revoked JWT",
+            "permission denied: invalid access token",
+            "permission denied: expired bearer token",
+        ] {
+            assert!(authentication_error(&[], None, message), "{message}");
+            assert!(
+                authentication_error(&[], None, &message.to_uppercase()),
+                "{message}"
+            );
+        }
+        for message in [
+            "permission denied",
+            "tokenize",
+            "bearers",
+            "credentialing",
+            "reauthenticate",
+            "unexpired",
+            "api keyboard",
+            "invalid keyboard",
+            "login requirement",
+            "1401",
+            "4010",
+        ] {
+            assert!(!authentication_error(&[], None, message), "{message}");
+        }
+    }
 }

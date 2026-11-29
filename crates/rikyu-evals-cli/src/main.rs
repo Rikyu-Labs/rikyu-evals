@@ -465,6 +465,7 @@ async fn execute(cli: Cli) -> Result<u8> {
                     state_mode: args.state_mode,
                     allow_write: args.allow_write_probe,
                     denial_markers: manifest.denial_markers.clone(),
+                    credential_markers: manifest.credential_markers.clone(),
                 },
             )
             .await?;

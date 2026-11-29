@@ -146,6 +146,7 @@ impl Session {
         name: &str,
         args: Value,
         markers: &[rikyu_evals_core::principals::DenialMarker],
+        credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
     ) -> Result<PermissionReply> {
         self.check_scope()?;
         if let Some(scope) = &self.scope {
@@ -181,7 +182,7 @@ impl Session {
             ))),
             _ => Err(None),
         };
-        let reply = permission_response(status, response, markers)?;
+        let reply = permission_response(status, response, markers, credential_markers)?;
         // A tool HTTP denial may close the transport; successful protocol replies must stay scoped.
         if status != Some(403) {
             self.check_scope()?;
@@ -415,6 +416,7 @@ fn permission_response(
     status: Option<u16>,
     response: std::result::Result<Value, Option<(i64, Vec<String>)>>,
     markers: &[rikyu_evals_core::principals::DenialMarker],
+    credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
 ) -> Result<PermissionReply> {
     if status == Some(401) {
         return Err("probe authentication failed (HTTP 401)".into());
@@ -449,11 +451,14 @@ fn permission_response(
         Err(Some((code, message))) => (Some(code), message),
         Err(None) => return Err("probe transport or protocol failure".into()),
     };
-    if !rikyu_evals_core::principals::authentication_error(code, &messages.join(" "))
-        && messages
-            .iter()
-            .any(|message| rikyu_evals_core::principals::confirmed_denial(markers, code, message))
-    {
+    if messages.iter().any(|message| {
+        rikyu_evals_core::principals::authentication_error(credential_markers, code, message)
+    }) {
+        return Err("probe authentication error".into());
+    }
+    if messages.iter().any(|message| {
+        rikyu_evals_core::principals::confirmed_denial(markers, credential_markers, code, message)
+    }) {
         Ok(PermissionReply::Denied)
     } else {
         Err("probe unrecognised or authentication error".into())

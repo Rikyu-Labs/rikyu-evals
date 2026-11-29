@@ -109,7 +109,7 @@ fn permission_errors_require_confirmed_manifest_denials() {
     use rikyu_evals_core::principals::{DenialMarker, Observation, Permission, assess};
     let markers = vec![DenialMarker {
         code: Some(-32001),
-        message_regex: Some("(?i)^permission denied$".into()),
+        message_regex: Some("(?i)^permission denied(?:$|:)".into()),
     }];
     let rpc = |message: &str| Err(Some((-32001, vec![message.to_owned()])));
     let tool = |message: &str| {
@@ -118,17 +118,33 @@ fn permission_errors_require_confirmed_manifest_denials() {
         )
     };
     let denied = |r| matches!(r, Ok(PermissionReply::Denied));
-    assert!(denied(permission_response(Some(403), Err(None), &[])));
-    assert!(denied(permission_response(
-        Some(200),
-        rpc("permission denied"),
-        &markers
-    )));
-    assert!(denied(permission_response(
-        Some(200),
-        tool("permission denied"),
-        &markers
-    )));
+    let observation = |result| match result {
+        Ok(PermissionReply::Denied) => Observation::Denied,
+        Ok(PermissionReply::Allowed(_)) => Observation::Allowed,
+        Err(_) => Observation::Invalid,
+    };
+    assert!(denied(permission_response(Some(403), Err(None), &[], &[])));
+    for response in [rpc("permission denied"), tool("permission denied")] {
+        let observed = observation(permission_response(Some(200), response, &markers, &[]));
+        assert_eq!(observed, Observation::Denied);
+        assert_eq!(
+            assess(Permission::Deny, &[observed]).0,
+            rikyu_evals_core::Outcome::Pass
+        );
+    }
+    for message in [
+        "permission denied: invalid access token",
+        "permission denied: expired bearer token",
+    ] {
+        for response in [rpc(message), tool(message)] {
+            let observed = observation(permission_response(Some(200), response, &markers, &[]));
+            assert_eq!(observed, Observation::Invalid, "{message} must be INVALID");
+            assert_eq!(
+                assess(Permission::Deny, &[observed]).0,
+                rikyu_evals_core::Outcome::Invalid
+            );
+        }
+    }
     // Conservative default, code AND regex matching, and unrecognised business errors.
     for response in [
         rpc("permission denied"),
@@ -137,9 +153,9 @@ fn permission_errors_require_confirmed_manifest_denials() {
         tool("validation failed"),
         Err(Some((-32002, vec!["permission denied".into()]))),
     ] {
-        assert!(permission_response(Some(200), response.clone(), &[]).is_err());
+        assert!(permission_response(Some(200), response.clone(), &[], &[]).is_err());
         if response != rpc("permission denied") && response != tool("permission denied") {
-            assert!(permission_response(Some(200), response, &markers).is_err());
+            assert!(permission_response(Some(200), response, &markers, &[]).is_err());
         }
     }
     // Authentication wins even over broad, explicitly configured denial markers.
@@ -160,7 +176,7 @@ fn permission_errors_require_confirmed_manifest_denials() {
         "permission denied: expired credentials",
     ] {
         for response in [rpc(message), tool(message)] {
-            let result = permission_response(Some(200), response, &broad);
+            let result = permission_response(Some(200), response, &broad, &[]);
             assert!(result.is_err(), "{message} must be INVALID");
             let (verdict, _) = assess(Permission::Deny, &[Observation::Invalid]);
             assert_eq!(verdict, rikyu_evals_core::Outcome::Invalid);
@@ -175,7 +191,7 @@ fn permission_errors_require_confirmed_manifest_denials() {
             Err(Some((401, vec!["permission denied".into()]))),
         ),
     ] {
-        assert!(permission_response(status, response, &broad).is_err());
+        assert!(permission_response(status, response, &broad, &[]).is_err());
     }
     // A matching error message cannot conceal authentication evidence in another candidate.
     assert!(
@@ -185,11 +201,12 @@ fn permission_errors_require_confirmed_manifest_denials() {
                 -32001,
                 vec!["permission denied".into(), "expired token".into()]
             ))),
-            &markers
+            &markers,
+            &[]
         )
         .is_err()
     );
-    assert!(permission_response(Some(200), Ok(json!({"isError":true,"content":[{"type":"text","text":"expired token"}],"structuredContent":{"code":-32001,"message":"permission denied"}})), &markers).is_err());
+    assert!(permission_response(Some(200), Ok(json!({"isError":true,"content":[{"type":"text","text":"expired token"}],"structuredContent":{"code":-32001,"message":"permission denied"}})), &markers, &[]).is_err());
     let auth_code = vec![DenialMarker {
         code: Some(401),
         message_regex: None,
@@ -198,7 +215,8 @@ fn permission_errors_require_confirmed_manifest_denials() {
         permission_response(
             Some(200),
             Err(Some((401, vec!["permission denied".into()]))),
-            &auth_code
+            &auth_code,
+            &[]
         )
         .is_err()
     );
@@ -206,6 +224,42 @@ fn permission_errors_require_confirmed_manifest_denials() {
         Some(200),
         Ok(json!({"content":[],"isError":false})),
         &markers,
+        &[],
     );
     assert!(matches!(allowed, Ok(PermissionReply::Allowed(_))));
+}
+
+#[test]
+fn credential_markers_override_denials_across_error_candidates() {
+    use rikyu_evals_core::principals::Principals;
+    let manifest = Principals::load(
+        "schema_version: '1.0'\nprincipals: []\ndenial_markers: [{code: -32001, message_regex: '^permission denied'}, {code: -32099}]\ncredential_markers: [{code: -32001, message_regex: '^IDENTITY_STALE$'}, {code: -32099}]",
+    ).unwrap();
+    let classify = |response| {
+        permission_response(
+            Some(200),
+            response,
+            &manifest.denial_markers,
+            &manifest.credential_markers,
+        )
+    };
+    for response in [
+        Err(Some((
+            -32001,
+            vec!["permission denied".into(), "IDENTITY_STALE".into()],
+        ))),
+        Ok(
+            json!({"isError":true,"structuredContent":{"code":-32001,"message":"permission denied"},"content":[{"type":"text","text":"IDENTITY_STALE"}]}),
+        ),
+        Err(Some((-32099, vec!["permission denied".into()]))),
+        Ok(
+            json!({"isError":true,"structuredContent":{"code":-32099,"message":"permission denied"},"content":[]}),
+        ),
+    ] {
+        assert!(classify(response).is_err());
+    }
+    assert!(matches!(
+        classify(Err(Some((-32001, vec!["permission denied".into()])))),
+        Ok(PermissionReply::Denied)
+    ));
 }

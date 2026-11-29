@@ -67,7 +67,7 @@ Denial recognition requires confirmed permission evidence:
 |---|---|
 | Successful `tools/call` result without `isError: true` | Allowed |
 | HTTP 403 responding to the tool POST, or an MCP/tool error matching a manifest denial marker | Denied |
-| HTTP 401, expired/invalid credential markers, unrecognised MCP/tool errors, initialization failure (including initialization HTTP 403), timeout, malformed protocol response, or lost transport | INVALID |
+| HTTP 401, default or manifest credential markers, unrecognised MCP/tool errors, initialization failure (including initialization HTTP 403), timeout, malformed protocol response, or lost transport | INVALID |
 
 The conservative default is an empty `denial_markers` list: **only tool HTTP 403**
 confirms denial. Neither `isError: true` nor an RPC error alone proves permission
@@ -87,14 +87,36 @@ validation before connecting. RPC codes/messages come from the error object
 (with error data available as a separate message candidate). Tool codes come from top-level
 `code` in `structuredContent`, or in JSON text content; message matching uses text
 content and the structured value's top-level `message` as separate candidates.
-Authentication checks inspect all candidates before any can confirm denial. Markers apply only to
+Credential checks inspect all candidates before any can confirm denial. Markers apply only to
 RPC errors or `isError: true` tool results, never successful tool payloads.
 
-Authentication markers override configured MCP/tool denials: code 401,
-unauthenticated/unauthorized, not authenticated, HTTP 401 text, authentication failed/required/failure,
-and expired/invalid/missing/revoked credentials, tokens, sessions, JWT, API keys or authentication
-markers (case insensitive, including underscore/hyphen separators and phrases
-such as `token has expired`). Unknown errors remain INVALID. Avoid generic error
+Credential/authentication signals take precedence over configured MCP/tool denials.
+The default detector matches code 401 and case-insensitive word-boundary terms:
+`token`/`tokens`, `bearer`, `credential`/`credentials`, words starting with `authenticat`,
+`unauthenticated`, `unauthorized`/`unauthorised`, `expired`, `invalid key`, `api key`,
+`session expired`, `login required`, and HTTP 401 text. It also recognises
+expired/invalid/missing/revoked credentials, tokens, sessions, JWT, API keys or
+authentication markers, including underscore/hyphen separators and phrases such as
+`invalid_token` and `token has expired`.
+
+Add server-specific signals with optional `credential_markers`; these extend the
+default detector and cannot disable it. They use the same code/regex format,
+OR/AND matching rules and validation as `denial_markers`:
+
+```yaml
+credential_markers:
+  - code: -32098
+  - message_regex: '^IDENTITY_STALE$'
+```
+
+All credential candidates are evaluated before any denial marker for both RPC
+errors (including error data) and `isError: true` tool results. A message matching
+both is INVALID: `permission denied: invalid access token` and
+`permission denied: expired bearer token` cannot confirm denial even with the
+`^permission denied(?:$|:)` marker above. `permission denied` alone matches that
+denial marker, so an expected-deny call is Denied/PASS.
+
+Unknown errors remain INVALID. Avoid generic error
 codes and broad regexes: declare permission-specific signals, never a catch-all.
 There is no retry or assistant interaction; authentication failure cannot PASS an
 expected-deny call.

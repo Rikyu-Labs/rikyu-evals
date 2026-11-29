@@ -313,25 +313,72 @@ fn denial_markers_are_closed_validated_and_optional() {
     use rikyu_evals_core::principals::confirmed_denial;
     assert!(confirmed_denial(
         &manifest.denial_markers,
+        &manifest.credential_markers,
         Some(-32001),
         "role blocked"
     ));
     assert!(confirmed_denial(
         &manifest.denial_markers,
+        &manifest.credential_markers,
         None,
         "permission denied"
     ));
     assert!(confirmed_denial(
         &manifest.denial_markers,
+        &manifest.credential_markers,
         Some(-32002),
         "forbidden"
     ));
     assert!(!confirmed_denial(
         &manifest.denial_markers,
+        &manifest.credential_markers,
         Some(-32002),
         "business failure"
     ));
-    assert!(!confirmed_denial(&[], Some(-32001), "permission denied"));
+    assert!(!confirmed_denial(
+        &[],
+        &[],
+        Some(-32001),
+        "permission denied"
+    ));
+}
+
+#[test]
+fn credential_markers_are_additive_closed_validated_and_optional() {
+    for markers in [
+        "[{}]",
+        "[{message_regex: '['}]",
+        "[{message_regex: ''}]",
+        "[{code: nope}]",
+        "[{typo: stale}]",
+    ] {
+        assert!(
+            Principals::load(&format!(
+                "schema_version: '1.0'\nprincipals: []\ncredential_markers: {markers}"
+            ))
+            .is_err(),
+            "{markers}"
+        );
+    }
+    let default = Principals::load("schema_version: '1.0'\nprincipals: []").unwrap();
+    assert!(default.credential_markers.is_empty());
+    let manifest = Principals::load("schema_version: '1.0'\nprincipals: []\ncredential_markers: [{code: -32098}, {message_regex: '^IDENTITY_STALE$'}, {code: -32099, message_regex: '^REAUTH$'}]").unwrap();
+    use rikyu_evals_core::principals::authentication_error;
+    for (code, message, expected) in [
+        (Some(-32098), "identity missing", true),
+        (None, "IDENTITY_STALE", true),
+        (Some(-32099), "REAUTH", true),
+        (Some(-32098), "REAUTH", true),
+        (None, "REAUTH", false),
+        (Some(-32099), "permission denied", false),
+        (None, "expired bearer token", true),
+    ] {
+        assert_eq!(
+            authentication_error(&manifest.credential_markers, code, message),
+            expected,
+            "{code:?}: {message}"
+        );
+    }
 }
 
 #[test]

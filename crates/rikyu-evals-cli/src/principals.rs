@@ -11,6 +11,7 @@ pub fn load(path: Option<&Path>) -> Result<Principals> {
             schema_version: "1.0".into(),
             principals: vec![],
             denial_markers: vec![],
+            credential_markers: vec![],
         }),
     }
 }
