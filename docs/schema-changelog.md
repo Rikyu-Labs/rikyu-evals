@@ -4,8 +4,8 @@
 ## Trace 1.1 — 2026-11-12
 
 Trace readers now accept 1.0 through 1.1. Case, ontology and seed contracts
-remain 1.0. The stdio recorder emits trace 1.1; the existing 1.0 corpus stays
-unchanged and remains readable. The future-minor rejection control uses 1.2.
+remain 1.0. The stdio recorder began emitting trace 1.1; the existing 1.0 corpus stays
+unchanged and remains readable. The future-minor rejection control now uses 1.3.
 
 Optional trace fields: `run_meta.permission_mode` and `attempts_observable`;
 `tools_list.response` (the full SDK response) and `expected_digest` (the run
@@ -58,6 +58,21 @@ fixture start state is not established. An observed forbid retains FAIL and
 Schema 1.0 reports omit this field and mean `reset`; default runs retain exact
 legacy output bytes. Readers default an absent field to reset and retain the
 field when regenerating reports. This compatibility representation avoids
-rewriting existing default-mode reports. Cases, traces and release
-evidence/configuration retain their current schemas. Release requires reset
-before cache reuse because evidence 1.0 cannot distinguish alternate policies.
+rewriting existing default-mode reports. Cases and release evidence/configuration retain their
+current schemas. Release requires reset before cache reuse because evidence 1.0 cannot distinguish alternate policies.
+
+## Trace 1.2 — 2026-11-29: replayable state mode
+
+All newly recorded API and headless traces declare schema 1.2 and persist
+`run_meta.state_mode` as `reset`, `observe`, or `none`, including the default
+`reset`. Trace readers accept 1.0 through 1.2 and reject unknown state modes.
+A trace without this marker is legacy and is treated as `reset`, preserving
+its previous scoring behavior; existing corpus traces remain unchanged.
+
+The shared core scorer applies the same rule during live scoring, offline
+`score`, and S0 replay: cases with final-state assertions or event-based forbids
+are INVALID under `observe` (`state_not_reset`) and under `none`
+(`no_state_adapter`), even when the trace contains successful snapshots.
+Forbidden calls still produce FAIL (`forbid_hit`) and retain their evidence.
+Tool-only scoring is unchanged. Report versions and default report bytes remain
+unchanged; this additive trace field requires the trace minor-version bump.

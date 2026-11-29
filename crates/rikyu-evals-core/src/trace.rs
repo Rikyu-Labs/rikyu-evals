@@ -3,6 +3,18 @@ use crate::schema::{Snapshot, StateFailure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub const TRACE_SCHEMA_VERSION: &str = "1.2";
+
+/// Missing markers in legacy traces retain the historical reset semantics.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StateMode {
+    #[default]
+    Reset,
+    Observe,
+    None,
+}
+
 #[derive(Debug, Clone)]
 pub struct Trace {
     pub schema_version: String,
@@ -24,6 +36,8 @@ pub enum RecordKind {
         run_id: String,
         profile_id: String,
         protocol_revision: String,
+        #[serde(default)]
+        state_mode: StateMode,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permission_mode: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -274,7 +288,18 @@ pub fn load_trace(file: &str, text: &str) -> Result<Trace, String> {
     })
 }
 fn version(file: &str, found: Option<&str>) -> Result<(), String> {
-    crate::loader::version_up_to(file, found, 1)
+    crate::loader::version_up_to(file, found, 2)
+}
+impl Trace {
+    pub fn state_mode(&self) -> StateMode {
+        self.records
+            .iter()
+            .find_map(|r| match r.kind {
+                RecordKind::RunMeta { state_mode, .. } => Some(state_mode),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
 }
 impl RecordKind {
     pub fn trial_id(&self) -> Option<&str> {

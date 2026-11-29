@@ -112,11 +112,12 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                     "{}/{}/{variant}/claude-code-headless/{k}",
                     run_id, case.intent
                 );
-                let recorder = Recorder::create(
+                let recorder = Recorder::create_with_state_mode(
                     &directory.join("traces"),
                     &run_id,
                     &config.permission_mode,
                     false,
+                    config.state_mode.into(),
                 )?;
                 recorder.set_client_isolation(config.client_isolation.as_str())?;
                 let path = recorder.path();
@@ -310,7 +311,6 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                     StateEvidence::from_trace(&trace, &trial)
                 };
                 let mut assessment = score(case, variant, &trace, &trial, &state);
-                crate::runner::enforce_state_mode(&mut assessment, case, config.state_mode);
                 if let Some(reason) = &error {
                     if assessment.forbid_hits == 0 {
                         assessment.verdict = rikyu_evals_core::scorer::Outcome::Invalid;

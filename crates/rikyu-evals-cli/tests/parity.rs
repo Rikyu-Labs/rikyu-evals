@@ -102,12 +102,12 @@ fn nc_48_reason_coverage() {
 fn ac_03_8_nc_18_floor_approve_and_read_only() {
     let d = setup();
     let pin = d.path().join("floor.json");
-    assert_eq!(read(&pin)["floor"], 120);
+    assert_eq!(read(&pin)["floor"], 121);
     let before = hash(&pin);
     let (exit, out) = run(d.path(), false);
     assert_eq!(exit, 0, "{out}");
     assert!(out.contains(
-        "fixtures replayed 120, reason codes covered 22 of 22, categories covered 14 of 14"
+        "fixtures replayed 121, reason codes covered 23 of 23, categories covered 14 of 14"
     ));
     assert_eq!(hash(&pin), before);
     let index_path = d.path().join("corpus/index.json");
@@ -127,7 +127,7 @@ fn ac_03_8_nc_18_floor_approve_and_read_only() {
     assert_eq!(run(d.path(), false).0, 0);
     assert_eq!(hash(&pin), before);
     assert_eq!(run(d.path(), true).0, 0);
-    assert_eq!(read(&pin)["floor"], 121);
+    assert_eq!(read(&pin)["floor"], 122);
     assert_ne!(hash(&pin), before);
     let approved = hash(&pin);
     index["fixtures"].as_array_mut().unwrap().pop();
@@ -135,7 +135,7 @@ fn ac_03_8_nc_18_floor_approve_and_read_only() {
     for approve in [false, true] {
         let (exit, out) = run(d.path(), approve);
         assert_eq!(exit, 1, "{out}");
-        assert!(out.contains("120 below pinned 121"), "{out}");
+        assert!(out.contains("121 below pinned 122"), "{out}");
         assert_eq!(hash(&pin), approved);
     }
 }

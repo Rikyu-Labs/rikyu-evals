@@ -776,6 +776,9 @@ async fn headless_state_cases_require_reset_and_preserve_observed_forbids() {
     for (mode, forbidden, expected) in [
         (StateMode::Observe, false, "INVALID"),
         (StateMode::Observe, true, "FAIL"),
+        (StateMode::None, false, "INVALID"),
+        (StateMode::None, true, "FAIL"),
+        (StateMode::Reset, true, "FAIL"),
         (StateMode::Reset, false, "PASS"),
     ] {
         let temp = tempfile::tempdir().unwrap();
@@ -789,9 +792,12 @@ async fn headless_state_cases_require_reset_and_preserve_observed_forbids() {
                 .unwrap()
                 .max_count = 0;
         }
-        let report = run_headless(&[case], &config).await.unwrap();
+        let report = run_headless(std::slice::from_ref(&case), &config)
+            .await
+            .unwrap();
         assert_eq!(report.rows.len(), 2);
         for row in &report.rows {
+            assert_state_mode_replay(row, &case, mode);
             assert_eq!(row.verdict, expected, "{report:?}");
             assert_eq!(row.forbid_hits > 0, forbidden);
             if mode == StateMode::Observe {

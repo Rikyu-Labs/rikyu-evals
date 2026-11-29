@@ -39,15 +39,17 @@ by a trajectory step. Accepted paths are alternatives; allowed reads can occur
 before, between or after required steps. State and clarification follow the
 trajectory stage.
 
-The CLI execution policy (`run --state-mode reset|observe|none`) does not relax
-these completeness rules. Both CLI runners make cases with final-state assertions
-or event forbids INVALID under observe, with `state_not_reset`: even successful
-snapshots cannot establish the fixture start state without reset. Observations
-remain in report traces and snapshot availability remains in the assessment.
-Missing BEFORE/AFTER snapshots under none produce INVALID with `no_state_adapter`
-/ `no state adapter`. Tool-only cases remain scoreable without state; observed
-forbids still establish FAIL before missing evidence or the observe policy.
-This execution policy is applied by the CLI; the core scorer is unchanged.
+The state policy (`run --state-mode reset|observe|none`) is persisted as
+`run_meta.state_mode` in every API and headless trace and enforced by the shared
+core scorer, including offline `score` and S0 replay. Cases with final-state
+assertions or event forbids are INVALID under observe, with `state_not_reset`:
+even successful snapshots cannot establish the fixture start state without
+reset. Under none, those cases are INVALID with `no_state_adapter`, even if
+snapshot records are present. Observations remain in report traces and snapshot
+availability remains in the assessment. Tool-only cases remain scoreable without
+state; observed forbids still establish FAIL before missing evidence or the
+state-mode policy. A legacy trace without `state_mode` is treated as reset and
+scores as before.
 
 `gates` exposes the exit truth table and risk thresholds over cells. A cell is
 one `(model/client, case, variant)` batch: callers must supply its trials together.
@@ -56,10 +58,11 @@ Its inventory flag represents a nonempty required inventory. The separate
 trials; an ordinary empty run always fails. Inventory construction, freshness,
 transport adapters and release configuration live in the CLI and MCP crates.
 
-`schema_version: "1.0"` is required for cases, ontology, seed fixtures and the
-first JSONL record. Subsequent records may repeat it but must be compatible.
+`schema_version: "1.0"` is required for cases, ontology and seed fixtures.
+The first JSONL record requires a supported trace version; subsequent records
+may repeat it but must be compatible.
 Case, ontology and seed readers support 1.0; trace readers support 1.0 through
-1.1 (see the schema changelog). There is no partial loading. JSONL and
+1.2 (see the schema changelog). There is no partial loading. JSONL and
 expected JSON use a first `_comment` metadata property for WHY because JSON has
 no comment syntax; `_comment` is allowed only on the trace's `run_meta` record.
 Arguments/results/events/snapshots otherwise follow their type-specific contracts.

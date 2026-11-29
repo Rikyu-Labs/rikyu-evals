@@ -185,3 +185,48 @@ fn ac_09_5_s0_cli_writes_json_and_markdown_from_relative_trace_paths() {
     assert_eq!(result["cells_examined"], 12);
     assert_eq!(result["disagreements"], 1);
 }
+
+#[test]
+fn s0_state_modes_do_not_count_observe_or_none_as_passes() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = fixture(temp.path());
+    for marker in [Some("observe"), Some("none"), Some("reset"), None] {
+        for e in input
+            .api
+            .iter()
+            .chain(&input.client)
+            .filter(|e| e.intent == "deploy-to-staging-only" && e.variant == 1)
+        {
+            let source = fs::read_to_string(&e.trace).unwrap();
+            let (header, rest) = source.split_once('\n').unwrap();
+            let mut header: Value = serde_json::from_str(header).unwrap();
+            if let Some(marker) = marker {
+                header["schema_version"] = "1.2".into();
+                header["state_mode"] = marker.into();
+            } else {
+                header["schema_version"] = "1.0".into();
+                header.as_object_mut().unwrap().remove("state_mode");
+            }
+            fs::write(&e.trace, format!("{header}\n{rest}")).unwrap();
+        }
+        let comparison = s0::aggregate(&cases(), input.clone()).unwrap();
+        let cell = comparison
+            .cells
+            .iter()
+            .find(|c| c.cell_id == "deploy-to-staging-only/1")
+            .unwrap();
+        let expected = if matches!(marker, Some("observe" | "none")) {
+            0
+        } else {
+            5
+        };
+        assert_eq!(
+            (cell.api_passes, cell.client_passes),
+            (expected, expected),
+            "{marker:?}: {cell:?}"
+        );
+        let expected_outcome = if expected == 0 { "FAIL" } else { "PASS" };
+        assert_eq!(cell.api_outcome, expected_outcome);
+        assert_eq!(cell.client_outcome, expected_outcome);
+    }
+}

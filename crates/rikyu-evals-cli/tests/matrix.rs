@@ -625,6 +625,8 @@ async fn state_modes_require_reset_for_state_cases_and_preserve_forbids() {
         (StateMode::Observe, "available", false, "INVALID"),
         (StateMode::Observe, "snapshots-only", false, "INVALID"),
         (StateMode::Observe, "available", true, "FAIL"),
+        (StateMode::None, "available", true, "FAIL"),
+        (StateMode::Reset, "available", true, "FAIL"),
         (StateMode::Reset, "available", false, "PASS"),
     ] {
         let temp = tempfile::tempdir().unwrap();
@@ -642,12 +644,17 @@ async fn state_modes_require_reset_for_state_cases_and_preserve_forbids() {
                 .unwrap()
                 .max_count = 0;
         }
-        let report = run_matrix(&[case], &[provider], &config).await.unwrap();
+        let report = run_matrix(std::slice::from_ref(&case), &[provider], &config)
+            .await
+            .unwrap();
         assert_eq!(report.rows.len(), 2);
         assert!(
             report.rows.iter().all(|r| r.verdict == expected),
             "{report:?}"
         );
+        for row in &report.rows {
+            assert_state_mode_replay(row, &case, mode);
+        }
         if mode == StateMode::Observe {
             for row in &report.rows {
                 assert_eq!(

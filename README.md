@@ -131,7 +131,7 @@ processes. HTTP(S) runs refuse these ambient CA overrides by design. Build
 first, then run `./target/debug/rikyu-evals` directly (or use
 `$CARGO_TARGET_DIR/debug/rikyu-evals` with a custom target directory).
 
-Expect 70 initial requests / 560 maximum requests in the plan, six covered tools, and 120 parity fixtures with no mismatches. These checks do not execute the plan.
+Expect 70 initial requests / 560 maximum requests in the plan, six covered tools, and 121 parity fixtures with no mismatches. These checks do not execute the plan.
 
 ## Concepts
 

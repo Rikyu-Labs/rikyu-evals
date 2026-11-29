@@ -1,6 +1,10 @@
 // WHY: persist the core evidence schema atomically by run, without changing SDK protocol messages.
 use crate::{Result, protocol_profile};
-use rikyu_evals_core::{Trace, load_trace, predicate::stored_hash, trace::RecordKind};
+use rikyu_evals_core::{
+    Trace, load_trace,
+    predicate::stored_hash,
+    trace::{RecordKind, StateMode, TRACE_SCHEMA_VERSION},
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -55,6 +59,21 @@ impl Recorder {
         permission_mode: &str,
         attempts_observable: bool,
     ) -> Result<Self> {
+        Self::create_with_state_mode(
+            directory,
+            run_id,
+            permission_mode,
+            attempts_observable,
+            StateMode::Reset,
+        )
+    }
+    pub fn create_with_state_mode(
+        directory: &Path,
+        run_id: &str,
+        permission_mode: &str,
+        attempts_observable: bool,
+        state_mode: StateMode,
+    ) -> Result<Self> {
         validate_run_id(run_id)?;
         protect_environment();
         std::fs::create_dir_all(directory)?;
@@ -91,6 +110,7 @@ impl Recorder {
             run_id: run_id.into(),
             profile_id: profile.profile_id,
             protocol_revision: crate::PROTOCOL_REVISION.to_string(),
+            state_mode,
             permission_mode: Some(permission_mode.into()),
             isolation_mode: None,
             attempts_observable: Some(attempts_observable),
@@ -124,7 +144,7 @@ impl Recorder {
         }
         let mut header = serde_json::to_value(&recording.live[0].kind)?;
         header["seq"] = 1.into();
-        header["schema_version"] = "1.1".into();
+        header["schema_version"] = TRACE_SCHEMA_VERSION.into();
         recording.file.set_len(0)?;
         recording.file.rewind()?;
         writeln!(recording.file, "{header}")?;
@@ -243,7 +263,7 @@ impl Recorder {
         recording.seq += 1;
         value["seq"] = recording.seq.into();
         if recording.seq == 1 {
-            value["schema_version"] = "1.1".into();
+            value["schema_version"] = TRACE_SCHEMA_VERSION.into();
         }
         serde_json::to_writer(&mut recording.file, &value)?;
         recording.file.write_all(b"\n")?;
@@ -258,7 +278,7 @@ impl Recorder {
     /// Live scoring uses transient plaintext; replay uses only the persisted trace.
     pub fn live_trace(&self) -> Trace {
         Trace {
-            schema_version: "1.1".into(),
+            schema_version: TRACE_SCHEMA_VERSION.into(),
             records: self.0.lock().unwrap().live.clone(),
         }
     }
