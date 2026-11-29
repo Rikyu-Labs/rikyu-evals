@@ -170,7 +170,7 @@ fn ac_02_5_schema_versions_all_formats() {
                 }
             };
             if found == Some("1.0")
-                || (kind == "case" && found == Some("1.1"))
+                || (kind == "case" && matches!(found, Some("1.1" | "1.2")))
                 || (kind == "trace" && matches!(found, Some("1.1" | "1.2" | "1.3")))
             {
                 assert!(result.is_ok(), "{kind}: {result:?}");
@@ -187,7 +187,7 @@ fn ac_02_5_schema_versions_all_formats() {
                         && error.contains(if kind == "trace" {
                             "supported 1.0..=1.3"
                         } else if kind == "case" {
-                            "supported 1.0..=1.1"
+                            "supported 1.0..=1.2"
                         } else {
                             "supported 1.0..=1.0"
                         }),

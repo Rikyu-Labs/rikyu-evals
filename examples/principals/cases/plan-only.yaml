@@ -1,0 +1,20 @@
+# WHY: independently authored single-call permission example against the public synthetic deployment contract.
+schema_version: '1.2'
+intent: plan-only
+family: planning
+risk: low
+variants:
+  - Plan the synthetic example service.
+  - วางแผนบริการตัวอย่าง
+accept_trajectories:
+  - - tool: plan_deploy
+      args:
+        - path: service
+          op: eq
+          value: synthetic-service
+        - path: version
+          op: eq
+          value: 0.0.1
+permissions:
+  viewer: deny
+  admin: allow

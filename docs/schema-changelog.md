@@ -120,3 +120,22 @@ raise the parity floor to 124 (26 reason codes, 15 categories).
 report schemas. It quotes fields with RFC 4180 CRLF records, neutralizes leading
 formula characters and exports only the documented columns with credential
 scrubbing. Default report rendering remains Markdown.
+
+## Case 1.2, principal manifest 1.0 and report 1.2 — 2026-11-29
+
+Case readers now accept 1.0 through 1.2. Optional `permissions` requires case 1.2
+and maps principal labels to `allow` or `deny`. Lint validates exact membership
+against a separate `--principals` manifest. The manifest is a closed 1.0 contract:
+`principals: [{id, headers_env | headers_file}]`; credentials stay outside core.
+Ontology, seed fixtures, trace and release contracts retain their existing versions.
+
+Principal-aware reports declare 1.2 and add optional `rows[].principal` plus labels
+in cell/intent summaries. More than one exercised principal adds `principal_grid`
+to JSON and a Markdown grid; one or zero principals omit the grid. The new `probe`
+command emits deterministic case-level permission assessments (`permission_leak`,
+`permission_overblock`, `permission_unavailable`) with structural observations.
+These codes belong to permission assessments, separate from trajectory scoring.
+Probe reports contain no raw tool payloads or credentials. CSV reuses the existing
+exporter and appends a principal column only for principal-aware rows. All legacy
+report fields and output bytes remain unchanged when principals are absent.
+See [principals](principals.md) for denial, state and write-probe semantics.

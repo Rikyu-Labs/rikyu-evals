@@ -325,6 +325,7 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                     &state,
                 );
                 report.rows.push(Row {
+                    principal: None,
                     intent: case.intent.clone(),
                     variant,
                     trial: k,

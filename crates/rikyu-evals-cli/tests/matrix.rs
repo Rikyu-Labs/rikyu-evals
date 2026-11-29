@@ -180,6 +180,7 @@ fn rows(gated: bool, risk: Risk, verdicts: &[&str], hit: bool) -> Report {
     report.qualification.status = rikyu_evals_mcp::QualificationStatus::Qualified;
     for (k, verdict) in verdicts.iter().enumerate() {
         report.rows.push(Row {
+            principal: None,
             intent: "intent".into(),
             variant: 0,
             trial: k,

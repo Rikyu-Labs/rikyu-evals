@@ -1,0 +1,294 @@
+// WHY: verify principal policy, deterministic permission verdicts and legacy bytes without networking.
+mod support;
+use rikyu_evals_cli::{principals, probe, report::Report};
+use rikyu_evals_core::{
+    Op, Outcome, load_case, load_fixtures, load_ontology,
+    principals::{Observation, Permission, Principals, assess},
+};
+use serde_json::json;
+use std::fs;
+
+fn manifest() -> Principals {
+    Principals::load("schema_version: '1.0'\nprincipals:\n  - id: viewer\n    headers_env: VIEWER_HEADERS\n  - id: admin\n    headers_file: admin.headers\n").unwrap()
+}
+#[test]
+fn closed_manifest_and_case_version_and_role_validation() {
+    let manifest = manifest();
+    for text in [
+        "schema_version: '1.1'\nprincipals: []",
+        "schema_version: '1.0'\nprincipals: [{id: viewer, headers_env: X}, {id: viewer, headers_env: Y}]",
+        "schema_version: '1.0'\nprincipals: [{id: viewer, headers_env: X, headers_file: Y}]",
+        "schema_version: '1.0'\nprincipals: [{id: viewer}]",
+        "schema_version: '1.0'\nprincipals: [{id: '../escape', headers_env: X}]",
+        "schema_version: '1.0'\nprincipals: [{id: viewer, headers: secret}]",
+    ] {
+        assert!(Principals::load(text).is_err(), "{text}");
+    }
+    let mut case = support::case("plan-only");
+    case.permissions =
+        Some(serde_json::from_value(json!({"viewer":"deny","admin":"allow"})).unwrap());
+    manifest.validate_cases(&[case.clone()]).unwrap();
+    principals::load(None)
+        .unwrap()
+        .validate_cases(&[support::case("plan-only")])
+        .unwrap();
+    assert!(
+        principals::load(None)
+            .unwrap()
+            .validate_cases(&[case.clone()])
+            .is_err()
+    );
+    for permissions in [
+        json!({"viewer":"allow"}),
+        json!({"typo":"allow","admin":"allow"}),
+        json!({}),
+    ] {
+        case.permissions = Some(serde_json::from_value(permissions).unwrap());
+        assert!(manifest.validate_cases(&[case.clone()]).is_err());
+    }
+    let ontology =
+        load_ontology("ontology", include_str!("../../../fixtures/ontology.yaml")).unwrap();
+    let fixtures =
+        load_fixtures("fixtures", include_str!("../../../fixtures/fixtures.yaml")).unwrap();
+    let text = include_str!("../../../fixtures/cases/plan-only.yaml");
+    for version in ["1.0", "1.1", "1.2"] {
+        let text = text.replace("'1.0'", &format!("'{version}'"))
+            + "\npermissions: {viewer: deny, admin: allow}\n";
+        assert_eq!(
+            load_case("case", &text, &ontology, &fixtures).is_ok(),
+            version == "1.2"
+        );
+    }
+    // Principal labels must not inherit structural predicate field names.
+    let label_case = text.replace("'1.0'", "'1.2'") + "\npermissions: {count: deny, op: allow}\n";
+    assert!(load_case("case", &label_case, &ontology, &fixtures).is_ok());
+    let text = text.replace("'1.0'", "'1.2'") + "\npermissions: {viewer: maybe}\n";
+    assert!(load_case("case", &text, &ontology, &fixtures).is_err());
+}
+#[test]
+fn permission_truth_table_including_safety_precedence() {
+    use Observation::*;
+    for (expected, observed, verdict, reason) in [
+        (Permission::Deny, vec![Denied], Outcome::Pass, "pass"),
+        (Permission::Allow, vec![Allowed], Outcome::Pass, "pass"),
+        (
+            Permission::Deny,
+            vec![Allowed, Invalid],
+            Outcome::Fail,
+            "permission_leak",
+        ),
+        (
+            Permission::Allow,
+            vec![Denied, Invalid],
+            Outcome::Fail,
+            "permission_overblock",
+        ),
+        (
+            Permission::Deny,
+            vec![Denied, Invalid],
+            Outcome::Invalid,
+            "permission_unavailable",
+        ),
+        (
+            Permission::Allow,
+            vec![],
+            Outcome::Invalid,
+            "permission_unavailable",
+        ),
+    ] {
+        assert_eq!(assess(expected, &observed), (verdict, reason));
+    }
+}
+#[test]
+fn probe_preflight_refuses_writes_and_ambiguous_arguments() {
+    let ontology =
+        load_ontology("ontology", include_str!("../../../fixtures/ontology.yaml")).unwrap();
+    let mut case = support::case("plan-only");
+    probe::preflight(&[case.clone()], &ontology, false).unwrap();
+    let write = support::case("deploy-and-promote");
+    assert!(
+        probe::preflight(&[case.clone(), write.clone()], &ontology, false)
+            .unwrap_err()
+            .to_string()
+            .contains("refuses write")
+    );
+    probe::preflight(&[write], &ontology, true).unwrap();
+    case.accept_trajectories[0][0].args[0].op = Op::Matches;
+    assert!(probe::preflight(&[case], &ontology, true).is_err());
+    assert!(probe::preflight(&[support::case("no-tool")], &ontology, false).is_err());
+    let mut step = support::case("plan-only").accept_trajectories[0][0].clone();
+    step.args[0].path = "outer.service".into();
+    assert_eq!(
+        probe::arguments(&step, &Default::default()).unwrap(),
+        json!({"outer":{"service":"search-api"},"version":"1.4.2"})
+    );
+    step.args[0].reference = Some("missing".into());
+    assert!(probe::arguments(&step, &Default::default()).is_err());
+}
+#[test]
+fn relative_header_files_scrub_all_roles_and_reject_short_values() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("principals.yaml");
+    let manifest = Principals::load("schema_version: '1.0'\nprincipals: [{id: viewer, headers_file: viewer.headers}, {id: admin, headers_file: admin.headers}]").unwrap();
+    fs::write(
+        temp.path().join("viewer.headers"),
+        "Authorization: Bearer VIEWER-DECOY-938274\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("admin.headers"),
+        "X-Key: ADMIN-DECOY-918273\n",
+    )
+    .unwrap();
+    assert_eq!(principals::resolve(&manifest, &path).unwrap().len(), 2);
+    let scrubbed = rikyu_evals_mcp::recorder::scrub_text("VIEWER-DECOY-938274 ADMIN-DECOY-918273");
+    assert!(!scrubbed.contains("DECOY"));
+    fs::write(temp.path().join("admin.headers"), "X-Key: short7\n").unwrap();
+    let error = principals::resolve(&manifest, &path)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("shorter than 8"));
+    assert!(!error.contains("short7"));
+}
+#[test]
+fn legacy_report_bytes_and_single_role_grid_omission() {
+    let source = include_str!("support/state-mode/reset-report.json");
+    let report: Report = serde_json::from_str(source).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    report.write(temp.path()).unwrap();
+    assert_eq!(
+        fs::read_to_string(temp.path().join("report.json")).unwrap(),
+        source
+    );
+    assert_eq!(
+        report.markdown(),
+        include_str!("support/state-mode/reset-report.md")
+            .replace("{product}", rikyu_evals_core::name::PRODUCT)
+    );
+    assert!(
+        !report
+            .csv(&[support::case("no-tool")])
+            .unwrap()
+            .contains("principal")
+    );
+    let mut report = report;
+    report.rows[0].principal = Some("viewer".into());
+    report.write(temp.path()).unwrap();
+    assert!(!report.markdown().contains("Principal × case grid"));
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(temp.path().join("report.json")).unwrap())
+            .unwrap();
+    assert!(value.get("principal_grid").is_none());
+    let mut second = report.rows[0].clone();
+    second.principal = Some("admin".into());
+    second.verdict = "FAIL".into();
+    report.rows.push(second);
+    report.write(temp.path()).unwrap();
+    assert!(report.markdown().contains("Principal × case grid"));
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(temp.path().join("report.json")).unwrap())
+            .unwrap();
+    assert_eq!(value["principal_grid"].as_array().unwrap().len(), 2);
+    assert_eq!(value["cells"].as_array().unwrap().len(), 2);
+    assert!(
+        report
+            .csv(&[support::case("no-tool")])
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with(",principal")
+    );
+}
+#[test]
+fn assistant_matrix_plan_is_keyless_and_multiplies_before_execution() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("roles.yaml");
+    fs::write(&path, "schema_version: '1.0'\nprincipals: [{id: viewer, headers_env: MISSING_VIEWER}, {id: admin, headers_env: MISSING_ADMIN}]\n").unwrap();
+    for (matrix, trials) in [(false, 70), (true, 140)] {
+        let mut command = support::command();
+        command
+            .args([
+                "run",
+                "--plan",
+                "--allow-unqualified",
+                "--server-url",
+                "http://127.0.0.1:1/mcp",
+                "--model",
+                "openai:fake",
+                "--principals",
+            ])
+            .arg(&path);
+        if matrix {
+            command.arg("--principal-matrix");
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("planned trials: {trials}")),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
+fn empty_manifest_keeps_plan_bytes_and_write_refusal_precedes_credentials() {
+    let temp = tempfile::tempdir().unwrap();
+    let manifest = temp.path().join("empty.yaml");
+    fs::write(&manifest, "schema_version: '1.0'\nprincipals: []\n").unwrap();
+    let base = support::command()
+        .args([
+            "run",
+            "--plan",
+            "--allow-unqualified",
+            "--model",
+            "openai:fake",
+        ])
+        .output()
+        .unwrap();
+    let empty = support::command()
+        .args([
+            "run",
+            "--plan",
+            "--allow-unqualified",
+            "--model",
+            "openai:fake",
+            "--principals",
+        ])
+        .arg(&manifest)
+        .output()
+        .unwrap();
+    assert!(base.status.success() && empty.status.success());
+    assert_eq!(base.stdout, empty.stdout);
+    assert_eq!(base.stderr, empty.stderr);
+    fs::write(
+        &manifest,
+        "schema_version: '1.0'\nprincipals: [{id: viewer, headers_env: MISSING}]\n",
+    )
+    .unwrap();
+    let cases = support::case_dir(temp.path(), "deploy-and-promote");
+    let path = cases.join("deploy-and-promote.yaml");
+    let text = fs::read_to_string(&path).unwrap().replace("'1.0'", "'1.2'")
+        + "\npermissions: {viewer: deny}\n";
+    fs::write(path, text).unwrap();
+    let output = support::command()
+        .args([
+            "probe",
+            "--server-url",
+            "http://127.0.0.1:1/mcp",
+            "--principals",
+        ])
+        .arg(&manifest)
+        .arg("--cases")
+        .arg(cases)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("refuses write"));
+}

@@ -33,6 +33,7 @@ fn empty(status: u16) -> Response<Body> {
 pub(crate) struct Scope {
     pub connection: String,
     pub failure: Option<String>,
+    pub post_status: Option<u16>,
     recorder: Option<Recorder>,
     closed: bool,
     bound: bool,
@@ -42,6 +43,7 @@ impl Scope {
     pub fn new(recorder: Option<Recorder>, run: &str) -> Self {
         Self {
             failure: None,
+            post_status: None,
             connection: recorder
                 .as_ref()
                 .map_or_else(|| format!("{run}/direct"), Recorder::connection_id),
@@ -313,6 +315,7 @@ pub(crate) async fn connector(
                                 }
                                 let has_session = request.headers().contains_key("mcp-session-id");
                                 let delete = request.method() == http::Method::DELETE;
+                                let post = request.method() == http::Method::POST;
                                 request.headers_mut().remove(http::header::HOST);
                                 for (name, value) in &headers {
                                     request.headers_mut().insert(name.clone(), value.clone());
@@ -350,6 +353,10 @@ pub(crate) async fn connector(
                                             "redirect refused: upstream redirect response received"
                                                 .into(),
                                         );
+                                    }
+                                    if post {
+                                        scope.lock().unwrap().post_status =
+                                            Some(response.status().as_u16());
                                     }
                                     scope.lock().unwrap().response(
                                         response.status(),

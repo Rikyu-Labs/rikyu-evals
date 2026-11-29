@@ -89,6 +89,12 @@ fn unreachable(error: impl std::fmt::Display) -> Error {
     format!("server unreachable: {error}").into()
 }
 
+/// Raw successful values are used only for trajectory bindings, never exported by probes.
+pub enum PermissionReply {
+    Allowed(Value),
+    Denied,
+}
+
 pub struct Session {
     http_host: Option<crate::http::HttpHost>,
     scope: Option<Arc<Mutex<crate::http::Scope>>>,
@@ -133,6 +139,47 @@ impl Session {
             self.call_tool(CallToolRequestParams::new(name.to_owned()).with_arguments(arguments))
                 .await?,
         )?)
+    }
+    /// Deterministic permission probe: only typed MCP errors, isError and tool HTTP 403
+    /// are denials. HTTP 401 and all connection/initialization failures stay invalid.
+    pub async fn permission_call(&self, name: &str, args: Value) -> Result<PermissionReply> {
+        self.check_scope()?;
+        if let Some(scope) = &self.scope {
+            scope.lock().unwrap().post_status = None;
+        }
+        let arguments = args
+            .as_object()
+            .ok_or("tool arguments must be an object")?
+            .clone();
+        let result = tokio::time::timeout(
+            self.timeout,
+            self.service.call_tool_once(
+                CallToolRequestParams::new(name.to_owned()).with_arguments(arguments),
+            ),
+        )
+        .await;
+        let status = self
+            .scope
+            .as_ref()
+            .and_then(|s| s.lock().unwrap().post_status);
+        if status == Some(401) {
+            return Err("probe authentication failed (HTTP 401)".into());
+        }
+        if status == Some(403) {
+            return Ok(PermissionReply::Denied);
+        }
+        match result {
+            Ok(Ok(CallToolResponse::Complete(result))) => {
+                self.check_scope()?;
+                if result.is_error == Some(true) {
+                    Ok(PermissionReply::Denied)
+                } else {
+                    Ok(PermissionReply::Allowed(serde_json::to_value(result)?))
+                }
+            }
+            Ok(Err(rmcp::ServiceError::McpError(_))) => Ok(PermissionReply::Denied),
+            _ => Err("probe transport or protocol failure".into()),
+        }
     }
     pub async fn close(self) -> Result<()> {
         self.service.cancel().await?;

@@ -46,6 +46,17 @@ Each cell of the result is PASS, FAIL or INVALID for one case on one model or cl
   <img alt="Results table: twelve intent variants, API and client arms, all 5/5 PASS and in agreement" src="docs/assets/landing-results-light.png" width="860">
 </picture>
 
+## Optional role permissions
+
+For servers that enforce role permissions, use a separate principal manifest and
+case-level allow/deny expectations. `rikyu-evals probe` calls accepted tools directly
+without a model and writes a role × case PASS/FAIL/INVALID grid plus CSV. Write tools
+require `--allow-write-probe`; review state mode and use isolated resources.
+Assistant role matrices require explicit `--principal-matrix`; the default uses one
+principal. Existing runs without principals keep their report format and behavior.
+See [principals and permission probes](docs/principals.md) and the
+[two-role synthetic example](examples/principals/README.md).
+
 ## Status and installation
 
 The toolkit is open source under the [MIT license](LICENSE). Prebuilt binaries come with the first public release; until then, build from source (Rust with edition 2024 support):

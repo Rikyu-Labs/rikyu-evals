@@ -147,6 +147,7 @@ pub async fn run_matrix(
                     let mut assessment_json = serde_json::to_value(&assessment)?;
                     record_state_availability(&mut assessment_json, config.state_mode, &state);
                     report.rows.push(Row {
+                        principal: None,
                         intent: case.intent.clone(),
                         variant,
                         trial: k,
