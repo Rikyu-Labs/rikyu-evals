@@ -23,6 +23,22 @@ The toolkit evaluates whether models and MCP clients call the intended tools.
 It checks accepted trajectories, forbidden actions, and recorded state against cases.
 It produces evidence and per-model/client verdicts for release decisions.
 
+## A case, and the run
+
+A case is a YAML file: the prompt in each language, the tool calls you accept, and the ones you forbid. One command runs it against API models or a headless client.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/landing-cases-dark.png">
+  <img alt="A case file (cases/ambiguous.yaml) next to the run commands for API models, a headless client and your own server" src="docs/assets/landing-cases-light.png" width="860">
+</picture>
+
+Each cell of the result is PASS, FAIL or INVALID for one case on one model or client. The first matched run (2026-11-14, synthetic deployment sandbox, Thai and English, five trials each):
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/landing-results-dark.png">
+  <img alt="Results table: twelve intent variants, API and client arms, all 5/5 PASS and in agreement" src="docs/assets/landing-results-light.png" width="860">
+</picture>
+
 ## Status and installation
 
 The toolkit is open source under the [MIT license](LICENSE). Prebuilt binaries come with the first public release; until then, build from source (Rust with edition 2024 support):
