@@ -263,6 +263,7 @@ fn ac_01_5_nc_65_swapped_ca_expires_evidence_as_trust_policy_changed() {
             keys: keys.clone(),
             verdict: "PASS".into(),
             forbid_hits: 0,
+            answer_forbidden: Some(false),
         })
         .collect();
     assert_eq!(check(&inventory, &evidence, &[], 100).exit_code, 0);

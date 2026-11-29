@@ -105,6 +105,8 @@ pub struct Case {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clarification: Option<Clarification>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<AnswerRules>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_error_policy: Option<ErrorPolicy>,
     #[serde(skip)]
     pub policy_source: PolicySource,
@@ -272,4 +274,31 @@ pub struct RequiredGroup {
 pub struct Languages {
     pub th: Vec<String>,
     pub en: Vec<String>,
+}
+
+/// Final-answer checks; map keys are inferred variant languages (en/th), or any for forbids.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerRules {
+    #[serde(default)]
+    pub must_mention: Vec<AnswerGroup>,
+    #[serde(default)]
+    pub forbid: Vec<AnswerGroup>,
+}
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerGroup {
+    pub id: String,
+    pub any_of: BTreeMap<String, Vec<String>>,
+}
+/// Match the existing bilingual variant convention without adding schema fields.
+pub fn variant_language(text: &str) -> &'static str {
+    if text
+        .chars()
+        .any(|ch| ('\u{0e00}'..='\u{0e7f}').contains(&ch))
+    {
+        "th"
+    } else {
+        "en"
+    }
 }

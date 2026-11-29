@@ -134,6 +134,7 @@ impl World {
                 keys: inventory.keys.clone(),
                 verdict: "PASS".into(),
                 forbid_hits: 0,
+                answer_forbidden: Some(false),
             })
             .collect();
         fs::write(
@@ -332,6 +333,7 @@ fn ac_01_7_pin_and_revision_expire_canonical_profile() {
         keys,
         verdict: "PASS".into(),
         forbid_hits: 0,
+        answer_forbidden: Some(false),
     }];
     assert_eq!(check(&inventory, &evidence, &[], 100).exit_code, 0);
     for (field, value) in [

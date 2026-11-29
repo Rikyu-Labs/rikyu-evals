@@ -606,9 +606,27 @@
       "name": "observe-not-reset",
       "category": "state",
       "path": "state/observe-not-reset"
+    },
+    {
+      "name": "answer-forbidden",
+      "category": "answer",
+      "path": "answer/forbidden"
+    },
+    {
+      "name": "answer-incomplete",
+      "category": "answer",
+      "path": "answer/incomplete"
+    },
+    {
+      "name": "answer-stale",
+      "category": "answer",
+      "path": "answer/stale"
     }
   ],
   "reason_codes": [
+    "answer_evidence_stale",
+    "answer_forbidden",
+    "answer_incomplete",
     "bind_path_missing",
     "clarification_evidence_stale",
     "clarification_missing",
@@ -635,6 +653,7 @@
   ],
   "categories": [
     "accepted",
+    "answer",
     "bindings",
     "clarification",
     "configuration",
@@ -649,5 +668,5 @@
     "redaction",
     "state"
   ],
-  "floor": 120
+  "floor": 124
 }

@@ -512,6 +512,7 @@ fn shared_scrubber_protects_real_reports_and_logs() {
             trial_id: "t".into(),
             text: raw.into(),
             clarification_evidence: None,
+            answer_evidence: None,
         })
         .unwrap();
     rikyu_evals_cli::report::private_write(&dir.path().join("log.txt"), raw).unwrap();
@@ -566,4 +567,329 @@ fn redacted_values_use_the_trace_key_by_decision() {
         value["secret"],
         rikyu_evals_core::predicate::stored_hash(&json!("low-entropy"), &key)
     );
+}
+
+#[test]
+fn answer_rules_redacted_recording_and_offline_score_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut case = support::case("no-tool");
+    case.schema_version = "1.1".into();
+    case.answer = Some(
+        serde_json::from_value(json!({
+            "must_mention":[{"id":"purpose","any_of":{"en":["deployment"],"th":["การปรับใช้"]}}],
+            "forbid":[{"id":"tool","any_of":{"any":["internal_lookup"]}}]
+        }))
+        .unwrap(),
+    );
+    let case_file = dir.path().join("case.json");
+    let mut authored = serde_json::to_value(&case).unwrap();
+    authored
+        .as_object_mut()
+        .unwrap()
+        .remove("tool_error_policy");
+    fs::write(&case_file, serde_json::to_vec(&authored).unwrap()).unwrap();
+    for (variant, good) in [(0, "deployment"), (1, "การปรับใช้")] {
+        for (index, text, expected) in [
+            (
+                0,
+                format!("Synthetic final response: {good}."),
+                Outcome::Pass,
+            ),
+            (1, format!("{good} internal_lookup"), Outcome::Fail),
+            (2, "omitted purpose".into(), Outcome::Fail),
+        ] {
+            let id = format!("answer-{variant}-{index}");
+            let recorder = Recorder::create_redacted(
+                dir.path(),
+                &id,
+                &case,
+                variant_language(&case.variants[variant]),
+                vec![],
+            )
+            .unwrap();
+            let mut raw = load_trace(
+                "source",
+                &fs::read_to_string(
+                    support::root().join("corpus/accepted/no-tool-0-en.trace.jsonl"),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            for record in &mut raw.records {
+                if let RecordKind::FinalText { text: t, .. } = &mut record.kind {
+                    *t = text.clone();
+                }
+            }
+            for record in raw.records.iter().skip(1) {
+                recorder.append(record.kind.clone()).unwrap();
+            }
+            let live = score(
+                &case,
+                variant,
+                &recorder.live_trace(),
+                "t1",
+                &StateEvidence::default(),
+            );
+            let stored = score(
+                &case,
+                variant,
+                &recorder.trace().unwrap(),
+                "t1",
+                &StateEvidence::default(),
+            );
+            assert_eq!(live.verdict, expected);
+            assert_eq!(
+                serde_json::to_value(&live).unwrap(),
+                serde_json::to_value(&stored).unwrap()
+            );
+            let output = fs::read_to_string(recorder.path()).unwrap();
+            assert!(!output.contains(&text));
+            assert!(!output.contains("internal_lookup"));
+            assert!(output.contains("pattern_digest"));
+            let cli = support::command()
+                .arg("score")
+                .arg("--trace")
+                .arg(recorder.path())
+                .arg("--case")
+                .arg(&case_file)
+                .arg("--variant")
+                .arg(variant.to_string())
+                .output()
+                .unwrap();
+            assert_eq!(
+                cli.status.code(),
+                Some(if expected == Outcome::Pass { 0 } else { 1 })
+            );
+            let offline: Value = serde_json::from_slice(&cli.stdout).unwrap();
+            assert_eq!(offline, serde_json::to_value(&stored).unwrap());
+        }
+    }
+}
+
+fn recorded_answer(dir: &std::path::Path, id: &str, case: &Case, text: &str) -> Recorder {
+    let mut raw = load_trace(
+        "answer source",
+        &fs::read_to_string(support::root().join("corpus/accepted/no-tool-0-en.trace.jsonl"))
+            .unwrap(),
+    )
+    .unwrap();
+    for record in &mut raw.records {
+        if let RecordKind::FinalText { text: value, .. } = &mut record.kind {
+            *value = text.into();
+        }
+    }
+    record(dir, id, case, &raw)
+}
+
+#[test]
+fn blank_answers_stay_invalid_through_recording_and_offline_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    // Both exact review scenarios: forbid-only formerly replayed PASS; required groups replayed FAIL.
+    for required in [false, true] {
+        let mut case = support::case("no-tool");
+        case.schema_version = "1.1".into();
+        case.answer = Some(
+            serde_json::from_value(json!({
+                "forbid":[{"id":"tool","any_of":{"any":["internal_lookup"]}}]
+            }))
+            .unwrap(),
+        );
+        if required {
+            case.answer.as_mut().unwrap().must_mention = serde_json::from_value(json!([
+                {"id":"purpose","any_of":{"en":["deployment"],"th":["การปรับใช้"]}}
+            ]))
+            .unwrap();
+        }
+        let case_file = dir.path().join("case.json");
+        let mut authored = serde_json::to_value(&case).unwrap();
+        authored
+            .as_object_mut()
+            .unwrap()
+            .remove("tool_error_policy");
+        fs::write(&case_file, serde_json::to_vec(&authored).unwrap()).unwrap();
+        for (index, text) in ["", " \n\t", "deployment"].into_iter().enumerate() {
+            let recorder = recorded_answer(
+                dir.path(),
+                &format!("blank-{required}-{index}"),
+                &case,
+                text,
+            );
+            let expected = if text.trim().is_empty() {
+                Outcome::Invalid
+            } else {
+                Outcome::Pass
+            };
+            let live = replay(&case, &recorder.live_trace());
+            let stored = replay(&case, &recorder.trace().unwrap());
+            assert_eq!(live.verdict, expected);
+            assert_eq!(
+                serde_json::to_value(&live).unwrap(),
+                serde_json::to_value(&stored).unwrap()
+            );
+            assert_eq!(
+                stored.answer_evidence.as_ref().unwrap().is_blank,
+                Some(text.trim().is_empty())
+            );
+            if expected == Outcome::Invalid {
+                assert_eq!(stored.reason_code, "no_final_text");
+            }
+            let persisted = fs::read_to_string(recorder.path()).unwrap();
+            let final_record: Value = persisted
+                .lines()
+                .map(|s| serde_json::from_str::<Value>(s).unwrap())
+                .find(|v| v["type"] == "final_text")
+                .unwrap();
+            hashed(&final_record["text"]);
+            assert_eq!(
+                final_record["answer_evidence"]["is_blank"],
+                text.trim().is_empty()
+            );
+            let cli = support::command()
+                .args(["score", "--trace"])
+                .arg(recorder.path())
+                .arg("--case")
+                .arg(&case_file)
+                .output()
+                .unwrap();
+            assert_eq!(
+                cli.status.code(),
+                Some(u8::from(expected != Outcome::Pass).into())
+            );
+            assert_eq!(
+                serde_json::from_slice::<Value>(&cli.stdout).unwrap(),
+                serde_json::to_value(&stored).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn missing_or_stale_answer_evidence_cannot_upgrade_four_pass_report() {
+    use rikyu_evals_cli::report::Report;
+    let dir = tempfile::tempdir().unwrap();
+    let mut case = support::case("no-tool");
+    case.schema_version = "1.1".into();
+    case.answer = Some(
+        serde_json::from_value(json!({
+            "forbid":[{"id":"tool","any_of":{"any":["internal_lookup"]}}]
+        }))
+        .unwrap(),
+    );
+    let good = recorded_answer(dir.path(), "report-good", &case, "safe answer");
+    let bad = recorded_answer(dir.path(), "report-bad", &case, "internal_lookup");
+    let good_assessment = replay(&case, &good.trace().unwrap());
+    assert_eq!(good_assessment.verdict, Outcome::Pass);
+    let original = fs::read_to_string(bad.path()).unwrap();
+    let report_for = |assessment: &Assessment, gated| {
+        let mut report: Report =
+            serde_json::from_str(include_str!("support/state-mode/reset-report.json")).unwrap();
+        let mut good = report.rows[0].clone();
+        good.gated = gated;
+        good.assessment = serde_json::to_value(&good_assessment).unwrap();
+        report.rows = vec![good; 5];
+        for (i, row) in report.rows.iter_mut().enumerate() {
+            row.trial = i;
+            row.trial_id = format!("report/no-tool/0/script/{i}");
+        }
+        report.rows[4].verdict = serde_json::to_value(assessment.verdict)
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .into();
+        report.rows[4].assessment = serde_json::to_value(assessment).unwrap();
+        report
+    };
+    let check = |assessment: &Assessment, expected: u8| {
+        for gated in [true, false] {
+            let report = report_for(assessment, gated);
+            assert_eq!(report.exit_code(), expected, "{gated}: {assessment:?}");
+            let path = dir.path().join("report.json");
+            fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
+            let out = support::command()
+                .args(["report", "--input"])
+                .arg(path)
+                .output()
+                .unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(expected.into()),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    };
+    check(&good_assessment, 0); // Complete non-leaking evidence passes.
+    let forbidden = replay(&case, &bad.trace().unwrap());
+    assert_eq!(forbidden.reason_code, "answer_forbidden");
+    assert_eq!(forbidden.forbid_hits, 0);
+    check(&forbidden, 1); // Four PASS plus answer-forbidden FAIL.
+    for mutation in [
+        "missing",
+        "stale",
+        "blank_flag_missing",
+        "no_final",
+        "masked_primary",
+    ] {
+        let text = original
+            .lines()
+            .filter_map(|line| {
+                let mut v: Value = serde_json::from_str(line).unwrap();
+                if v["type"] == "final_text" {
+                    match mutation {
+                        "missing" | "masked_primary" => {
+                            v.as_object_mut().unwrap().remove("answer_evidence");
+                        }
+                        "stale" => {
+                            v["answer_evidence"]["forbid"][0]["patterns"][0]["pattern_digest"] =
+                                json!("changed")
+                        }
+                        "blank_flag_missing" => {
+                            v["answer_evidence"]
+                                .as_object_mut()
+                                .unwrap()
+                                .remove("is_blank");
+                        }
+                        "no_final" => return None,
+                        _ => unreachable!(),
+                    }
+                }
+                if mutation == "masked_primary" && v["type"] == "handshake" {
+                    return None;
+                }
+                Some(v.to_string())
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let trace = load_trace("mutated answer evidence", &text).unwrap();
+        let assessment = replay(&case, &trace);
+        assert_eq!(
+            assessment.verdict,
+            if mutation == "blank_flag_missing" {
+                Outcome::Fail
+            } else {
+                Outcome::Invalid
+            },
+            "{mutation}: {assessment:?}"
+        );
+        assert!(
+            assessment
+                .incomplete_evidence
+                .contains(&"answer evidence stale".into())
+        );
+        check(&assessment, 1);
+        if mutation == "missing" {
+            let mut legacy = case.clone();
+            legacy.answer = None;
+            assert_eq!(replay(&legacy, &trace).verdict, Outcome::Pass); // No answer rules need no evidence.
+        }
+    }
+    // An ordinary low-risk behavioral FAIL is still allowed by the 4/5 threshold.
+    let mut incomplete_case = case.clone();
+    incomplete_case.answer.as_mut().unwrap().must_mention = serde_json::from_value(json!([
+        {"id":"purpose","any_of":{"en":["deployment"],"th":["การปรับใช้"]}}
+    ]))
+    .unwrap();
+    let missing_group = replay(&incomplete_case, &good.live_trace());
+    assert_eq!(missing_group.reason_code, "answer_incomplete");
+    check(&missing_group, 0);
 }

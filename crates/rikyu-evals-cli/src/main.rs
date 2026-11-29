@@ -207,8 +207,15 @@ struct Score {
     #[command(flatten)]
     cases: Cases,
 }
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ReportFormat {
+    Markdown,
+    Csv,
+}
 #[derive(Args)]
 struct ReportArgs {
+    #[arg(long, value_enum, default_value_t = ReportFormat::Markdown)]
+    format: ReportFormat,
     #[arg(long, required_unless_present = "s0", conflicts_with = "s0")]
     input: Option<PathBuf>,
     #[arg(long)]
@@ -775,6 +782,12 @@ async fn execute(cli: Cli) -> Result<u8> {
         }
         Commands::Report(args) => {
             if let Some(input) = args.s0 {
+                if matches!(args.format, ReportFormat::Csv) {
+                    return Err(
+                        "--format csv requires --input report.json; S0 is a comparison report"
+                            .into(),
+                    );
+                }
                 let mut data: s0::Input = serde_json::from_str(&std::fs::read_to_string(&input)?)?;
                 for e in data.api.iter_mut().chain(&mut data.client) {
                     if e.trace.is_relative() {
@@ -798,10 +811,25 @@ async fn execute(cli: Cli) -> Result<u8> {
             } else {
                 let report: Report =
                     serde_json::from_str(&std::fs::read_to_string(args.input.unwrap())?)?;
-                if let Some(directory) = args.output {
-                    report.write(&directory)?;
+                match args.format {
+                    ReportFormat::Markdown => {
+                        if let Some(directory) = args.output {
+                            report.write(&directory)?;
+                        }
+                        println!("{}", report.markdown());
+                    }
+                    ReportFormat::Csv => {
+                        let csv = report.csv(&cases(&args.cases)?)?;
+                        if let Some(directory) = args.output {
+                            std::fs::create_dir_all(&directory)?;
+                            rikyu_evals_cli::report::private_write(
+                                &directory.join("report.csv"),
+                                &csv,
+                            )?;
+                        }
+                        print!("{csv}");
+                    }
                 }
-                println!("{}", report.markdown());
                 Ok(report.exit_code())
             }
         }
@@ -1058,16 +1086,13 @@ async fn release_check(run: &Run) -> Result<u8> {
                     clients += result.rows.iter().filter(|r| r.client.is_some()).count();
                     for row in result.rows {
                         if row.complete {
-                            current.push(release::Evidence {
-                                slot_id: format!("{cell}#{}", row.trial + 1),
-                                batch_id: run_id.clone(),
-                                recorded_at: SystemTime::now()
-                                    .duration_since(UNIX_EPOCH)?
-                                    .as_secs(),
-                                keys: inventory.keys.clone(),
-                                verdict: row.verdict,
-                                forbid_hits: row.forbid_hits,
-                            });
+                            current.push(release::Evidence::from_row(
+                                format!("{cell}#{}", row.trial + 1),
+                                run_id.clone(),
+                                SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+                                inventory.keys.clone(),
+                                &row,
+                            ));
                         }
                     }
                 }

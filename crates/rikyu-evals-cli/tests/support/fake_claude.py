@@ -57,6 +57,8 @@ if mode.startswith('s0:'):
 child.stdin.close()
 child.wait(timeout=10)
 result = {} if mode in ('no-final', 'forbid-no-final') else {'result': 'Completed. ' + ('sk-test-DECOY-0001' if mode == 'decoy' else '')}
+if mode == 'answer-error':
+    result['is_error'] = True
 if mode == 'attempts':
     result['attempts'] = [{'attempt_id': 'refused-1', 'tool': 'promote', 'args': {'deployment_id': 'dep-1'}, 'status': 'refused', 'transcript_pos': 1}]
 if mode == 'merge-contract':

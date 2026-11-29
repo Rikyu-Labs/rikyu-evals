@@ -1,4 +1,4 @@
 {
   "_comment": "WHY: NC-18 exact approved Cargo test count; raise only with --approve.",
-  "floor": 250
+  "floor": 279
 }

@@ -267,6 +267,7 @@ async fn execute(
                     trial_id: trial.into(),
                     text: turn.text,
                     clarification_evidence: None,
+                    answer_evidence: None,
                 })?;
                 return Ok(());
             }

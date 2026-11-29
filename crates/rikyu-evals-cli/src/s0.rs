@@ -227,9 +227,18 @@ fn side(
             &e.trial_id,
             &StateEvidence::from_trace(&trace, &e.trial_id),
         );
+        if assessment.answer_evidence_incomplete() {
+            return Err(format!("S0 answer evidence missing or stale: {}", e.trial_id).into());
+        }
         let count = counts.entry(key).or_default();
         count.0 += usize::from(assessment.verdict == Outcome::Pass);
-        count.1 += assessment.forbid_hits;
+        count.1 += assessment.forbid_hits
+            + usize::from(
+                assessment
+                    .reasons
+                    .iter()
+                    .any(|r| r.starts_with("answer_forbidden:")),
+            );
     }
     if counts.len() != 12 {
         return Err("S0 needs all 12 cells".into());

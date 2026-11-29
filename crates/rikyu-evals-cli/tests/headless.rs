@@ -826,3 +826,51 @@ async fn headless_state_cases_require_reset_and_preserve_observed_forbids() {
         }
     }
 }
+
+#[tokio::test]
+async fn answer_rules_headless_controls_and_client_error_preserve_forbidden_fail() {
+    for (mode, pattern, required, code) in [
+        ("good", "internal_lookup", "Completed", "pass"),
+        (
+            "good",
+            "internal_lookup",
+            "absent-purpose",
+            "answer_incomplete",
+        ),
+        ("good", "Completed", "Completed", "answer_forbidden"),
+        ("answer-error", "Completed", "Completed", "answer_forbidden"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut case = case("no-tool");
+        case.schema_version = "1.1".into();
+        case.answer = Some(
+            serde_json::from_value(serde_json::json!({
+                "must_mention":[{"id":"completion","any_of":{"en":[required],"th":[required]}}],
+                "forbid":[{"id":"tool","any_of":{"any":[pattern]}}]
+            }))
+            .unwrap(),
+        );
+        let report = run_headless(&[case.clone()], &config(temp.path(), mode))
+            .await
+            .unwrap();
+        for row in &report.rows {
+            assert_eq!(row.assessment["reason_code"], code, "{row:?}");
+            assert_eq!(row.verdict, if code == "pass" { "PASS" } else { "FAIL" });
+            let trace =
+                load_trace("headless answer", &fs::read_to_string(&row.trace).unwrap()).unwrap();
+            assert_eq!(
+                serde_json::json!(
+                    score(
+                        &case,
+                        row.variant,
+                        &trace,
+                        &row.trial_id,
+                        &StateEvidence::from_trace(&trace, &row.trial_id)
+                    )
+                    .verdict
+                ),
+                row.verdict
+            );
+        }
+    }
+}

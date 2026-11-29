@@ -231,6 +231,7 @@ impl Runner {
             trial_id: trial.clone(),
             text: script.final_text.clone(),
             clarification_evidence: None,
+            answer_evidence: None,
         })?;
         let assessment = score(case, variant, &self.recorder.live_trace(), &trial, &state);
         if matches!(self.scope, SpawnScope::PerTrial)

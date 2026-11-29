@@ -24,8 +24,21 @@ pub(crate) fn version_up_to(file: &str, found: Option<&str>, max_minor: u32) -> 
     Ok(())
 }
 fn decode<T: DeserializeOwned>(file: &str, text: &str) -> Result<T, String> {
+    decode_up_to(file, text, 0)
+}
+fn decode_up_to<T: DeserializeOwned>(file: &str, text: &str, max_minor: u32) -> Result<T, String> {
     let raw = yaml::parse(text).map_err(|e| format!("{file}: {e}"))?;
-    version(file, raw.get("schema_version").and_then(Value::as_str))?;
+    version_up_to(
+        file,
+        raw.get("schema_version").and_then(Value::as_str),
+        max_minor,
+    )?;
+    if max_minor == 1
+        && raw.get("answer").is_some()
+        && raw.get("schema_version").and_then(Value::as_str) == Some("1.0")
+    {
+        return Err(format!("{file}: answer requires case schema_version 1.1"));
+    }
     raw_shapes(&raw).map_err(|e| format!("{file}: {e}"))?;
     serde_json::from_value(raw).map_err(|e| format!("{file}: {e}"))
 }
@@ -129,7 +142,7 @@ pub fn load_case(
     ontology: &Ontology,
     fixtures: &FixtureFile,
 ) -> Result<Case, String> {
-    let mut case: Case = decode(file, text)?;
+    let mut case: Case = decode_up_to(file, text, 1)?;
     validate_case(&mut case, ontology, fixtures).map_err(|e| format!("{file}: {e}"))?;
     Ok(case)
 }
@@ -252,6 +265,53 @@ fn validate_case(case: &mut Case, o: &Ontology, fixtures: &FixtureFile) -> Resul
             for p in g.any_of.th.iter().chain(&g.any_of.en) {
                 Regex::new(p)
                     .map_err(|_| format!("clarification: invalid regular expression {p}"))?;
+            }
+        }
+    }
+    if let Some(answer) = &case.answer {
+        unique(
+            answer
+                .must_mention
+                .iter()
+                .chain(&answer.forbid)
+                .map(|g| g.id.as_str()),
+            "answer.id",
+        )?;
+        if answer.must_mention.is_empty() && answer.forbid.is_empty() {
+            return Err("answer: must contain at least one group".into());
+        }
+        let languages: BTreeSet<_> = case.variants.iter().map(|v| variant_language(v)).collect();
+        for (required, groups) in [(true, &answer.must_mention), (false, &answer.forbid)] {
+            for group in groups {
+                if !id(&group.id) || group.any_of.is_empty() {
+                    return Err(format!("answer: invalid id or empty group {}", group.id));
+                }
+                for (lang, patterns) in &group.any_of {
+                    if !(matches!(lang.as_str(), "en" | "th") || lang == "any" && !required) {
+                        return Err(format!(
+                            "answer: unsupported language {lang} in {}",
+                            group.id
+                        ));
+                    }
+                    if patterns.is_empty() || patterns.iter().any(|p| p.trim().is_empty()) {
+                        return Err(format!("answer: empty patterns for {}.{lang}", group.id));
+                    }
+                    for pattern in patterns {
+                        Regex::new(pattern).map_err(|_| {
+                            format!("answer: invalid regular expression in {}.{lang}", group.id)
+                        })?;
+                    }
+                }
+                if required {
+                    for lang in &languages {
+                        if !group.any_of.contains_key(*lang) {
+                            return Err(format!(
+                                "answer: must_mention {} missing language {lang}",
+                                group.id
+                            ));
+                        }
+                    }
+                }
             }
         }
     }

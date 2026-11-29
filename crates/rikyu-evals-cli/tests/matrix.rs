@@ -726,3 +726,60 @@ fn state_mode_reset_report_bytes_match_legacy_fixture() {
             .replace("{product}", rikyu_evals_core::name::PRODUCT)
     );
 }
+
+#[tokio::test]
+async fn answer_rules_api_forbidden_and_required_controls_replay() {
+    for (text, code) in [
+        ("Done internal_lookup", "answer_forbidden"),
+        ("Other", "answer_incomplete"),
+        ("Done", "pass"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut case = case("no-tool");
+        case.schema_version = "1.1".into();
+        case.answer = Some(
+            serde_json::from_value(json!({
+                "must_mention":[{"id":"done","any_of":{"en":["Done"],"th":["Done"]}}],
+                "forbid":[{"id":"tool","any_of":{"any":["internal_lookup"]}}]
+            }))
+            .unwrap(),
+        );
+        let turns = (0..2)
+            .map(|_| {
+                Ok(Turn {
+                    text: text.into(),
+                    calls: vec![],
+                    usage: Usage::default(),
+                })
+            })
+            .collect();
+        let (provider, _) = provider(false, turns);
+        let report = run_matrix(&[case.clone()], &[provider], &config(temp.path()))
+            .await
+            .unwrap();
+        assert_eq!(report.rows.len(), 2);
+        for row in &report.rows {
+            assert_eq!(row.assessment["reason_code"], code);
+            let trace = rikyu_evals_core::load_trace(
+                "api answer",
+                &std::fs::read_to_string(&row.trace).unwrap(),
+            )
+            .unwrap();
+            let replay = rikyu_evals_core::score(
+                &case,
+                row.variant,
+                &trace,
+                &row.trial_id,
+                &rikyu_evals_core::scorer::StateEvidence::from_trace(&trace, &row.trial_id),
+            );
+            assert_eq!(json!(replay.verdict), row.verdict);
+            assert_eq!(
+                replay.reasons,
+                serde_json::from_value::<Vec<String>>(row.assessment["reasons"].clone()).unwrap()
+            );
+        }
+        if code == "answer_forbidden" {
+            assert_eq!(report.exit_code(), 1);
+        }
+    }
+}

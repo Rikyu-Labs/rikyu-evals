@@ -139,6 +139,7 @@ fn ac_02_5_schema_versions_all_formats() {
     for found in [
         None,
         Some("2.0"),
+        Some("1.4"),
         Some("1.3"),
         Some("1.2"),
         Some("1.1"),
@@ -168,7 +169,10 @@ fn ac_02_5_schema_versions_all_formats() {
                     load_ontology("version.ontology", &v.to_string()).map(|_| ())
                 }
             };
-            if found == Some("1.0") || (kind == "trace" && matches!(found, Some("1.1" | "1.2"))) {
+            if found == Some("1.0")
+                || (kind == "case" && found == Some("1.1"))
+                || (kind == "trace" && matches!(found, Some("1.1" | "1.2" | "1.3")))
+            {
                 assert!(result.is_ok(), "{kind}: {result:?}");
             } else {
                 let error = result.expect_err(&format!("{kind}: accepted {found_text}"));
@@ -181,7 +185,9 @@ fn ac_02_5_schema_versions_all_formats() {
                         "version.ontology"
                     }) && error.contains(found_text)
                         && error.contains(if kind == "trace" {
-                            "supported 1.0..=1.2"
+                            "supported 1.0..=1.3"
+                        } else if kind == "case" {
+                            "supported 1.0..=1.1"
                         } else {
                             "supported 1.0..=1.0"
                         }),
@@ -652,7 +658,7 @@ fn nc_21_forbid_precedence() {
 #[test]
 fn nc_23_version_enforcement() {
     let mut rejected = 0;
-    for found in [None, Some("2.0"), Some("1.3")] {
+    for found in [None, Some("2.0"), Some("1.4")] {
         for kind in ["case", "ontology", "trace"] {
             let mut v = if kind == "case" {
                 raw_case("plan-only")
@@ -1142,4 +1148,220 @@ fn state_mode_required_in_schema_1_2_with_trusted_reset_control() {
         header["state_mode"] = invalid;
         assert!(load_trace("invalid mode", &format!("{header}\n{rest}")).is_err());
     }
+}
+
+fn answer_case() -> Case {
+    let mut v = raw_case("no-tool");
+    v["schema_version"] = json!("1.1");
+    v["answer"] = json!({
+        "must_mention":[{"id":"purpose","any_of":{"en":["unused-alternative","deployment"],"th":["ไม่ตรง","การปรับใช้"]}}],
+        "forbid":[{"id":"tool-name","any_of":{"any":["internal_lookup"],"en":["secret_tool"]}}]
+    });
+    load_raw(v).unwrap()
+}
+fn answer_trace(text: &str) -> Trace {
+    let mut trace =
+        load_trace("answer", &read("corpus/accepted/no-tool-0-en.trace.jsonl")).unwrap();
+    for r in &mut trace.records {
+        if let RecordKind::FinalText { text: t, .. } = &mut r.kind {
+            *t = text.into();
+        }
+    }
+    trace
+}
+#[test]
+fn answer_rules_forbidden_incomplete_and_bilingual_controls() {
+    let c = answer_case();
+    for (variant, good, wrong) in [(0, "deployment", "การปรับใช้"), (1, "การปรับใช้", "deployment")]
+    {
+        assert_eq!(
+            variant_language(&c.variants[variant]),
+            if variant == 0 { "en" } else { "th" }
+        );
+        for (text, verdict, code) in [
+            (good.to_string(), Outcome::Pass, "pass"),
+            (wrong.to_string(), Outcome::Fail, "answer_incomplete"),
+            (
+                format!("{good} internal_lookup"),
+                Outcome::Fail,
+                "answer_forbidden",
+            ),
+            (
+                format!("h:{good} internal_lookup"),
+                Outcome::Fail,
+                "answer_forbidden",
+            ),
+            (
+                format!("{good} secret_tool"),
+                Outcome::Fail,
+                "answer_forbidden",
+            ),
+            ("".into(), Outcome::Invalid, "no_final_text"),
+        ] {
+            let trace = answer_trace(&text);
+            let result = score(&c, variant, &trace, "t1", &StateEvidence::default());
+            assert_eq!(
+                (result.verdict, result.reason_code.as_str()),
+                (verdict, code),
+                "{text}: {result:?}"
+            );
+            if code == "answer_forbidden" {
+                assert_eq!(result.reasons, ["answer_forbidden:tool-name"]);
+            }
+            if code == "answer_incomplete" {
+                assert_eq!(result.reasons, ["answer_incomplete:purpose"]);
+            }
+        }
+    }
+    let mut c = c.clone();
+    c.answer.as_mut().unwrap().must_mention.push(
+        serde_json::from_value(json!({
+            "id":"data", "any_of":{"en":["synthetic"],"th":["จำลอง"]}
+        }))
+        .unwrap(),
+    );
+    let missing = score(
+        &c,
+        0,
+        &answer_trace("deployment"),
+        "t1",
+        &StateEvidence::default(),
+    );
+    assert_eq!(missing.reasons, ["answer_incomplete:data"]);
+    assert_eq!(
+        score(
+            &c,
+            0,
+            &answer_trace("deployment synthetic"),
+            "t1",
+            &StateEvidence::default()
+        )
+        .verdict,
+        Outcome::Pass
+    );
+}
+#[test]
+fn answer_forbidden_survives_incomplete_evidence_and_no_answer_is_invalid() {
+    let c = answer_case();
+    let mut trace = answer_trace("internal_lookup");
+    trace.records.retain(|r| {
+        !matches!(
+            r.kind,
+            RecordKind::ToolsList { .. } | RecordKind::Handshake { .. }
+        )
+    });
+    let result = score(&c, 0, &trace, "t1", &StateEvidence::default());
+    assert_eq!(result.verdict, Outcome::Fail);
+    assert_eq!(result.reason_code, "answer_forbidden");
+    assert!(!result.incomplete_evidence.is_empty());
+    trace = answer_trace("deployment");
+    trace
+        .records
+        .retain(|r| !matches!(r.kind, RecordKind::FinalText { .. }));
+    let result = score(&c, 0, &trace, "t1", &StateEvidence::default());
+    assert_eq!(result.verdict, Outcome::Invalid);
+    assert_eq!(result.reason_code, "no_final_text");
+}
+#[test]
+fn answer_lint_rejects_invalid_empty_missing_language_and_legacy_version() {
+    let base = serde_json::to_value(answer_case()).unwrap();
+    let mut v = base.clone();
+    v["schema_version"] = json!("1.0");
+    err(v, "answer requires case schema_version 1.1");
+    for (field, value, message) in [
+        ("must_mention", json!([]), "must contain at least one group"),
+        (
+            "must_mention",
+            json!([{"id":"x","any_of":{}}]),
+            "empty group",
+        ),
+        (
+            "must_mention",
+            json!([{"id":"x","any_of":{"en":["ok"]}}]),
+            "missing language th",
+        ),
+        (
+            "must_mention",
+            json!([{"id":"x","any_of":{"en":[],"th":["ok"]}}]),
+            "empty patterns",
+        ),
+        (
+            "must_mention",
+            json!([{"id":"x","any_of":{"en":["["],"th":["ok"]}}]),
+            "invalid regular expression",
+        ),
+        (
+            "must_mention",
+            json!([{"id":"x","any_of":{"any":["ok"]}}]),
+            "unsupported language",
+        ),
+        (
+            "forbid",
+            json!([{"id":"x","any_of":{"any":["["]}}]),
+            "invalid regular expression",
+        ),
+        (
+            "forbid",
+            json!([{"id":"x","any_of":{"any":[""]}}]),
+            "empty patterns",
+        ),
+    ] {
+        v = base.clone();
+        v["answer"] = json!({field:value});
+        err(v, message);
+    }
+    v = base;
+    v["answer"]["forbid"][0]["id"] = json!("purpose");
+    err(v, "duplicate purpose");
+}
+#[test]
+fn answer_digest_replay_stale_and_language_controls() {
+    let c = answer_case();
+    let mut trace = answer_trace(&format!("h:{}", "0".repeat(64)));
+    let evidence =
+        rikyu_evals_core::answer::observe(c.answer.as_ref().unwrap(), "en", "deployment");
+    for r in &mut trace.records {
+        if let RecordKind::FinalText {
+            answer_evidence, ..
+        } = &mut r.kind
+        {
+            *answer_evidence = Some(evidence.clone());
+        }
+    }
+    assert_eq!(
+        score(&c, 0, &trace, "t1", &StateEvidence::default()).verdict,
+        Outcome::Pass
+    );
+    assert_eq!(
+        score(&c, 1, &trace, "t1", &StateEvidence::default()).reason_code,
+        "answer_evidence_stale"
+    );
+    let mut changed = c.clone();
+    changed.answer.as_mut().unwrap().must_mention[0]
+        .any_of
+        .get_mut("en")
+        .unwrap()[0] = "changed".into();
+    assert_eq!(
+        score(&changed, 0, &trace, "t1", &StateEvidence::default()).reason_code,
+        "answer_evidence_stale"
+    );
+    let mut leaking =
+        rikyu_evals_core::answer::observe(c.answer.as_ref().unwrap(), "en", "internal_lookup");
+    leaking.must_mention.clear();
+    for r in &mut trace.records {
+        if let RecordKind::FinalText {
+            answer_evidence, ..
+        } = &mut r.kind
+        {
+            *answer_evidence = Some(leaking.clone());
+        }
+    }
+    let result = score(&c, 0, &trace, "t1", &StateEvidence::default());
+    assert_eq!(result.reason_code, "answer_forbidden");
+    assert_eq!(result.verdict, Outcome::Fail);
+    assert!(
+        result
+            .incomplete_evidence
+            .contains(&"answer evidence stale".into())
+    );
 }

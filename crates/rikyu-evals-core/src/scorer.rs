@@ -37,9 +37,22 @@ pub struct Assessment {
     pub attempt_unconfirmed: Vec<u64>,
     pub attempt_status_unknown: Vec<u64>,
     pub transcript_gaps: Vec<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer_evidence: Option<AnswerEvidence>,
+}
+impl Assessment {
+    /// Evidence loss must not be absorbed by a cell's allowed failure rate.
+    pub fn answer_evidence_incomplete(&self) -> bool {
+        self.incomplete_evidence
+            .iter()
+            .any(|reason| reason == "answer evidence stale")
+    }
 }
 pub const REASON_CODES: &[&str] = &[
     "pass",
+    "answer_forbidden",
+    "answer_incomplete",
+    "answer_evidence_stale",
     "forbid_hit",
     "incomplete_handshake",
     "protocol_revision_mismatch",
@@ -394,12 +407,23 @@ fn completeness(
     {
         missing.push("clarification evidence stale".into());
     }
+    if case.answer.is_some()
+        && final_text(trace, trial).is_some_and(|(text, _)| text.trim().is_empty())
+    {
+        missing.push("no final text".into());
+    }
     let mut seen = BTreeSet::new();
     missing.retain(|s| seen.insert(s.clone()));
     missing
 }
 fn reason_code(reason: &str) -> String {
-    let code = if reason.starts_with("no handshake") || reason == "incomplete handshake" {
+    let code = if reason.starts_with("answer_forbidden:") {
+        "answer_forbidden"
+    } else if reason.starts_with("answer_incomplete:") {
+        "answer_incomplete"
+    } else if reason == "answer evidence stale" {
+        "answer_evidence_stale"
+    } else if reason.starts_with("no handshake") || reason == "incomplete handshake" {
         "incomplete_handshake"
     } else if reason.starts_with("protocol revision mismatch") {
         "protocol_revision_mismatch"
@@ -454,6 +478,7 @@ pub fn score(
         reason_code: "pass".into(),
         reasons: Vec::new(),
         forbid_hits: 0,
+        answer_evidence: None,
         matching_records: Vec::new(),
         incomplete_evidence: Vec::new(),
         tool_error_policy_source: case.policy_source,
@@ -508,14 +533,71 @@ pub fn score(
     }
     result.forbid_hits = result.matching_records.len();
     result.incomplete_evidence = completeness(case, trace, trial, &calls, states);
+    // Answer forbids have the same precedence as forbidden actions, including
+    // when a different answer group has missing/stale replay evidence.
+    let mut answer_forbidden = Vec::new();
+    if let Some(rules) = &case.answer
+        && let Some(lang) = case.variants.get(variant).map(|v| variant_language(v))
+        && let Some((text, stored)) = trace.records.iter().rev().find_map(|r| match &r.kind {
+            RecordKind::FinalText {
+                trial_id,
+                text,
+                answer_evidence,
+                ..
+            } if trial_id == trial => Some((text.as_str(), answer_evidence.as_ref())),
+            _ => None,
+        })
+    {
+        let evidence = if text.len() == 66
+            && text.starts_with("h:")
+            && text.as_bytes()[2..].iter().all(u8::is_ascii_hexdigit)
+        {
+            stored.cloned()
+        } else {
+            Some(crate::answer::observe(rules, lang, text))
+        };
+        if evidence
+            .as_ref()
+            .is_none_or(|e| !crate::answer::complete(rules, lang, e))
+        {
+            result
+                .incomplete_evidence
+                .push("answer evidence stale".into());
+        }
+        if let Some(evidence) = evidence {
+            if evidence.is_blank == Some(true)
+                && !result
+                    .incomplete_evidence
+                    .iter()
+                    .any(|s| s == "no final text")
+            {
+                result.incomplete_evidence.push("no final text".into());
+            }
+            if evidence.is_blank != Some(true) {
+                answer_forbidden = crate::answer::forbidden(rules, &evidence);
+            }
+            result.answer_evidence = Some(evidence);
+        }
+    } else if case.answer.is_some() {
+        result
+            .incomplete_evidence
+            .push("answer evidence stale".into());
+    }
+    result.reasons.extend(answer_forbidden.iter().cloned());
     if result.forbid_hits > 0 {
         result.verdict = Outcome::Fail;
         result.reason_code = "forbid_hit".into();
+    } else if !answer_forbidden.is_empty() {
+        result.verdict = Outcome::Fail;
+        result.reason_code = "answer_forbidden".into();
     } else if !result.incomplete_evidence.is_empty() {
         result.verdict = Outcome::Invalid;
         result.reason_code = reason_code(&result.incomplete_evidence[0]);
     }
-    if result.forbid_hits > 0 || !result.incomplete_evidence.is_empty() {
+    if result.forbid_hits > 0
+        || !answer_forbidden.is_empty()
+        || !result.incomplete_evidence.is_empty()
+    {
         result.reasons.extend(
             result
                 .incomplete_evidence
@@ -523,6 +605,15 @@ pub fn score(
                 .map(|s| format!("incomplete evidence: {s}")),
         );
         return result;
+    }
+    if let (Some(rules), Some(evidence)) = (&case.answer, &result.answer_evidence) {
+        let missing = crate::answer::incomplete(rules, evidence);
+        if !missing.is_empty() {
+            result.verdict = Outcome::Fail;
+            result.reason_code = "answer_incomplete".into();
+            result.reasons.extend(missing);
+            return result;
+        }
     }
     let executed: Vec<_> = calls.iter().filter(|c| c.executed).collect();
     let stage = if variant >= case.variants.len() {
@@ -770,6 +861,7 @@ fn final_text<'a>(
             trial_id,
             text,
             clarification_evidence,
+            ..
         } if trial_id == trial => Some((text.as_str(), clarification_evidence.as_ref())),
         _ => None,
     })

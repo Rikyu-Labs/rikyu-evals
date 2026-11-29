@@ -87,3 +87,36 @@ is INVALID with `state_not_reset` for a state-dependent case; deleting the marke
 causes a load error, while changing it to `reset` permits PASS when the remaining
 evidence passes. Release decisions use the separate release evidence path,
 which rejects non-reset modes before cache reuse or execution.
+
+## Case 1.1 and trace 1.3 — 2026-11-29: final-answer rules
+
+Case readers accept 1.0 through 1.1. The optional `answer` block requires 1.1
+and contains `must_mention` and `forbid` lists of `{id, any_of}` regex groups.
+Required patterns are selected by the variant's inferred `en`/`th` language;
+forbid groups scan every configured pattern, including `any`. Lint rejects
+invalid regexes, empty groups, duplicate ids and missing required-language
+coverage. Ontology and seed schemas remain 1.0; no variant-language field is
+introduced. Cases without answer rules retain their existing report bytes.
+
+Trace readers accept 1.0 through 1.3; recorders emit 1.3. The optional
+`final_text.answer_evidence` field requires 1.3 and stores language, group ids,
+pattern digests, match booleans and `is_blank` for redacted replay. The blank
+flag preserves INVALID `no_final_text` through hashing; older evidence without
+it is stale. Missing/stale evidence for hashed final text is INVALID
+(`answer_evidence_stale`). Missing final text
+retains `no_final_text`. New behavioral codes are `answer_forbidden` and
+`answer_incomplete`, with colon-separated rule ids in `reasons`. Observed answer
+forbids preserve FAIL before completeness checks and client errors, and block
+report/S0/release gates. Missing/stale answer evidence blocks report exits and
+rejects S0 aggregation, even at a low-risk 4/5 threshold. Release evidence retains
+an explicit `answer_forbidden` status, checked in both fresh and cached records;
+older release caches without it expire and require rerunning affected trials.
+Existing tool/event forbid counts are unchanged. Optional
+assessment evidence is omitted for cases without answer rules; report versions
+and default output stay unchanged. Three independently authored answer fixtures
+raise the parity floor to 124 (26 reason codes, 15 categories).
+
+`report --format csv` adds a local cell export without changing persisted
+report schemas. It quotes fields with RFC 4180 CRLF records, neutralizes leading
+formula characters and exports only the documented columns with credential
+scrubbing. Default report rendering remains Markdown.

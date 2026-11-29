@@ -253,3 +253,178 @@ fn s0_refuses_schema_1_2_trace_with_state_mode_deleted() {
         "S0 recorded trace: line 1: missing field `state_mode`"
     );
 }
+
+#[test]
+fn s0_answer_rules_replay_forbidden_overrides_low_risk_four_of_five() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = fixture(temp.path());
+    let mut cases = cases();
+    let case = cases.iter_mut().find(|c| c.intent == "check-only").unwrap();
+    case.schema_version = "1.1".into();
+    case.answer = Some(
+        serde_json::from_value(serde_json::json!({
+            "must_mention":[{"id":"purpose","any_of":{"en":["inspection"],"th":["การตรวจสอบ"]}}],
+            "forbid":[{"id":"tool","any_of":{"any":["internal_lookup"]}}]
+        }))
+        .unwrap(),
+    );
+    for e in input
+        .api
+        .iter()
+        .chain(&input.client)
+        .filter(|e| e.intent == "check-only")
+    {
+        let text = fs::read_to_string(&e.trace)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut v: Value = serde_json::from_str(line).unwrap();
+                if v["type"] == "final_text" {
+                    v["text"] = if e.variant == 0 {
+                        "inspection"
+                    } else {
+                        "การตรวจสอบ"
+                    }
+                    .into();
+                }
+                v.to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&e.trace, text).unwrap();
+    }
+    let check = |input: Input| {
+        s0::aggregate(&cases, input)
+            .unwrap()
+            .cells
+            .into_iter()
+            .find(|c| c.cell_id == "check-only/0")
+            .unwrap()
+    };
+    assert_eq!(check(input.clone()).api_outcome, "PASS");
+    let e = input
+        .api
+        .iter()
+        .find(|e| e.intent == "check-only" && e.variant == 0 && e.trial == 0)
+        .unwrap();
+    let original = fs::read_to_string(&e.trace).unwrap();
+    fs::write(
+        &e.trace,
+        original.replace("inspection", "inspection internal_lookup"),
+    )
+    .unwrap();
+    let leaking = check(input.clone());
+    assert_eq!(leaking.api_passes, 4);
+    assert_eq!(leaking.api_outcome, "FAIL");
+    assert_eq!(leaking.client_outcome, "PASS");
+    fs::write(&e.trace, original.replace("inspection", "purpose omitted")).unwrap();
+    let incomplete = check(input);
+    assert_eq!(incomplete.api_passes, 4);
+    assert_eq!(incomplete.api_outcome, "PASS"); // ordinary low-risk completeness uses the existing threshold.
+}
+
+#[test]
+fn s0_rejects_dropped_or_stale_forbidden_answer_evidence_at_four_of_five() {
+    use rikyu_evals_core::{Outcome, answer, load_trace, score, scorer::StateEvidence};
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let input = fixture(temp.path());
+    let mut cases = cases();
+    let case = cases.iter_mut().find(|c| c.intent == "check-only").unwrap();
+    case.schema_version = "1.1".into();
+    case.answer = Some(
+        serde_json::from_value(json!({
+            "forbid":[{"id":"tool","any_of":{"any":["internal_lookup"]}}]
+        }))
+        .unwrap(),
+    );
+    let case = case.clone();
+    let e = input
+        .api
+        .iter()
+        .find(|e| e.intent == "check-only" && e.variant == 0 && e.trial == 4)
+        .unwrap();
+    let original = fs::read_to_string(&e.trace).unwrap();
+    let cell = || {
+        s0::aggregate(&cases, input.clone())
+            .unwrap()
+            .cells
+            .into_iter()
+            .find(|c| c.cell_id == "check-only/0")
+            .unwrap()
+    };
+    assert_eq!(cell().api_passes, 5);
+    assert_eq!(cell().api_outcome, "PASS");
+    let write = |text: &str, mutation: &str| {
+        let records = original
+            .lines()
+            .map(|line| {
+                let mut v: Value = serde_json::from_str(line).unwrap();
+                v["schema_version"] = json!("1.3");
+                if v["type"] == "run_meta" {
+                    v["state_mode"] = json!("reset");
+                }
+                if v["type"] == "final_text" {
+                    v["text"] = json!(format!("h:{}", "0".repeat(64)));
+                    v["answer_evidence"] = serde_json::to_value(answer::observe(
+                        case.answer.as_ref().unwrap(),
+                        "en",
+                        text,
+                    ))
+                    .unwrap();
+                    match mutation {
+                        "missing" => {
+                            v.as_object_mut().unwrap().remove("answer_evidence");
+                        }
+                        "stale" => {
+                            v["answer_evidence"]["forbid"][0]["patterns"][0]["pattern_digest"] =
+                                json!("changed")
+                        }
+                        "partial" => v["answer_evidence"]["variant_lang"] = json!("th"),
+                        "complete" => (),
+                        _ => unreachable!(),
+                    }
+                }
+                v.to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&e.trace, records).unwrap();
+    };
+    write("internal_lookup", "complete");
+    let forbidden = cell();
+    assert_eq!(forbidden.api_passes, 4);
+    assert_eq!(forbidden.api_outcome, "FAIL");
+    assert_eq!(forbidden.client_outcome, "PASS");
+    for mutation in ["missing", "stale", "partial"] {
+        write("internal_lookup", mutation);
+        let trace = load_trace("mutated S0", &fs::read_to_string(&e.trace).unwrap()).unwrap();
+        let assessment = score(
+            &case,
+            0,
+            &trace,
+            &e.trial_id,
+            &StateEvidence::from_trace(&trace, &e.trial_id),
+        );
+        assert_eq!(assessment.forbid_hits, 0);
+        assert_eq!(
+            assessment.verdict,
+            if mutation == "partial" {
+                Outcome::Fail
+            } else {
+                Outcome::Invalid
+            }
+        );
+        let error = s0::aggregate(&cases, input.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("S0 answer evidence missing or stale"),
+            "{mutation}: {error}"
+        );
+        assert!(error.contains(&e.trial_id));
+    }
+    write("safe answer", "complete"); // Retained, current negative evidence is reusable.
+    assert_eq!(cell().api_passes, 5);
+    assert_eq!(cell().api_outcome, "PASS");
+}

@@ -1,0 +1,20 @@
+# WHY: independently authored synthetic final-answer rule oracle.
+schema_version: "1.1"
+intent: no-tool
+family: chat
+risk: low
+variants:
+  - Explain deployment.
+  - อธิบายการปรับใช้
+accept_trajectories:
+  - []
+answer:
+  must_mention:
+    - id: purpose
+      any_of:
+        en: ['(?i)deployment']
+        th: ['การปรับใช้']
+  forbid:
+    - id: internal-name
+      any_of:
+        any: ['internal_lookup']

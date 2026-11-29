@@ -68,11 +68,12 @@ Its inventory flag represents a nonempty required inventory. The separate
 trials; an ordinary empty run always fails. Inventory construction, freshness,
 transport adapters and release configuration live in the CLI and MCP crates.
 
-`schema_version: "1.0"` is required for cases, ontology and seed fixtures.
+`schema_version: "1.0"` is required for ontology and seed fixtures. Cases accept
+1.0 through 1.1; the optional `answer` block requires case schema 1.1.
 The first JSONL record requires a supported trace version; subsequent records
 may repeat it but must be compatible.
-Case, ontology and seed readers support 1.0; trace readers support 1.0 through
-1.2 (see the schema changelog). There is no partial loading. JSONL and
+Ontology and seed readers support 1.0; trace readers support 1.0 through
+1.3 (see the schema changelog). There is no partial loading. JSONL and
 expected JSON use a first `_comment` metadata property for WHY because JSON has
 no comment syntax; `_comment` is allowed only on the trace's `run_meta` record.
 Arguments/results/events/snapshots otherwise follow their type-specific contracts.
@@ -103,10 +104,67 @@ Rust names such as `ac_03_5_forbid_before_incomplete_evidence` and
 `nc_21_forbid_precedence`. The static lane is the mutation command plus the
 language/split checks in the Cargo suite. The corpus gate compares hand-authored
 verdicts, reason codes and forbid counts. Its index pins all reason codes,
-categories, and the initial fixture floor of 120; source changes cannot silently
+categories, and the current fixture floor of 124; source changes cannot silently
 reduce coverage. The reference leg is not run because no reference is cleared.
 
 The fixture authoring aid uses Python and PyYAML, but is never run by Cargo or by
 the gates. Editing or regenerating an oracle requires reviewing the documented
 rule and expectations; a scorer result is never used to generate an expectation.
 See [fixture authoring](../fixtures/AUTHORING.md) and the [schema changelog](schema-changelog.md).
+
+## Final-answer checks and CSV
+
+`answer.must_mention` and `answer.forbid` are lists of `{id, any_of}` groups.
+IDs must be nonempty, unique across both lists, and use lowercase letters,
+digits, underscores or hyphens. Each language map and pattern list must be
+nonempty; regexes must compile. Required maps accept `en` and `th` and must
+cover every language inferred from the case variants: Thai characters select
+`th`, otherwise `en`. Forbid maps also accept `any`; every configured forbid
+pattern is scanned regardless of variant language. No `variant_languages`
+field is added. An empty answer block is rejected. Existing clarification
+rules are unchanged.
+
+Only the last final assistant message for the selected trial is evaluated.
+Tool payloads and intermediate messages do not participate. Forbidden matches
+produce `answer_forbidden:<id>` reasons and `answer_forbidden` as the primary
+reason code (an existing action forbid retains `forbid_hit` priority). They
+establish FAIL before missing handshake/listing/state or stale answer evidence.
+Required groups with no match produce `answer_incomplete:<id>` and
+`answer_incomplete` after evidence completeness. Missing or blank final text
+is INVALID with `no_final_text`. Existing tool/event `forbid_hits` counts keep
+their meaning; answer forbids also block report exits, S0 cell thresholds and
+fresh/cached release checks, including a low-risk 4/5 batch.
+
+`answer::observe` emits only language, group ids, pattern SHA-256 digests,
+matched booleans and `is_blank` (whether the plaintext is empty after trimming).
+Blank answers remain INVALID after hashing, for both forbid-only and required
+rules; answer regex matches do not turn a blank answer into a behavioral FAIL.
+Assessments include `answer_evidence` only when answer rules are active. In trace
+1.3, `final_text.answer_evidence` carries the same evidence when redaction hashes
+final text. Live scoring computes observations from
+plaintext; replay of hashed text requires the current pattern digests, group
+structure, variant language and an explicit `is_blank` flag, otherwise INVALID
+`answer_evidence_stale`. Older evidence without the flag is stale. Missing/stale
+answer evidence blocks report exits and causes S0 aggregation to reject the
+input; a 4/5 threshold or advisory arm cannot absorb this evidence loss. Cases
+without answer rules keep their existing aggregation behavior.
+An observed match for a current forbid still establishes FAIL when other
+answer evidence is stale. Evidence does not authenticate a trace author.
+Release evidence separately retains `answer_forbidden`; any true value blocks
+fresh and cached checks just like tool/event `forbid_hits`, including historical
+hits outside the selected batch. Older release records without this status
+expire and require fresh trials.
+Credential-echo detection is outside this version: ordinary credential
+scrubbing precedes observations, as with clarification evidence.
+
+`report --format csv --input REPORT_JSON` uses recorded rows and the original
+case definitions for language inference. `--output DIR` also atomically writes
+private `report.csv`. Each `(case, variant, model, client name/version/model/isolation)`
+cell contributes one row. A forbidden action or answer match establishes FAIL;
+otherwise INVALID trials establish INVALID, then the existing risk threshold
+selects PASS/FAIL. Reasons are deduplicated, sorted and semicolon-joined.
+The allowlisted columns contain no request headers, provider keys, raw answers
+or tool payloads. Credential scrubbing occurs before CSV quoting; fields are
+double-quoted with doubled internal quotes and CRLF record endings. Fields
+starting with `=`, `+`, `-`, `@`, tab, CR or LF receive a leading apostrophe.
+Default Markdown/JSON rendering and reports without answer rules stay unchanged.

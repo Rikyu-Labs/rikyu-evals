@@ -124,6 +124,7 @@ impl Redaction {
             RecordKind::FinalText {
                 text,
                 clarification_evidence,
+                answer_evidence,
                 ..
             } => {
                 if let Some(rule) = &self.case.clarification {
@@ -154,6 +155,10 @@ impl Redaction {
                             })
                             .collect::<crate::Result<Vec<_>>>()?,
                     });
+                }
+                if let Some(rules) = &self.case.answer {
+                    *answer_evidence =
+                        Some(rikyu_evals_core::answer::observe(rules, &self.lang, text));
                 }
                 *text = stored_hash(&json!(text), key);
             }
