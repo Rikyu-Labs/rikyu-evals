@@ -666,25 +666,20 @@ fn permission_structured_authentication_and_incomplete_decodes_fail_closed() {
     };
     for key in [
         "unauthenticated",
+        "authenticated",
+        "credentials_valid",
         "AUTH",
         "access_token",
         "credentials",
         "is_expired",
     ] {
-        for truthy in [
+        for value in [
             json!(true),
             json!(1),
             json!(-1),
             json!("yes"),
             json!([false]),
             json!({"present": false}),
-        ] {
-            assert!(
-                classify(json!({"nested": [{key: truthy}]})).is_err(),
-                "{key}"
-            );
-        }
-        for falsey in [
             json!(false),
             json!(0),
             json!(0.0),
@@ -694,8 +689,13 @@ fn permission_structured_authentication_and_incomplete_decodes_fail_closed() {
             json!({}),
         ] {
             assert!(
-                matches!(classify(json!({key: falsey})), Ok(PermissionReply::Denied)),
-                "{key}"
+                classify(json!({"nested": [{key: value.clone()}]})).is_err(),
+                "{key}: {value}"
+            );
+            let embedded = serde_json::to_string(&json!({key: value.clone()})).unwrap();
+            assert!(
+                classify(json!(embedded)).is_err(),
+                "embedded {key}: {value}"
             );
         }
     }

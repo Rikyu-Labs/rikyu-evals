@@ -89,8 +89,10 @@ tool result and selects its code, but **the normalized value is not a separate
 source of message candidates**.
 
 **Fail-closed invariant:** an error is Denied only when **all** of the following
-hold: the original response bytes were parsed and inspected as `serde_json::Value`
-**before any SDK deserialization**; inspection completed within every size, depth
+hold: the original response bytes were parsed with duplicate-member detection and
+inspected **before any SDK deserialization**; no object anywhere in the raw
+response or any decoded embedded JSON contains duplicate members (including keys
+with equivalent JSON escapes); inspection completed within every size, depth
 and decode limit; the candidates include decoded content-block transcripts and
 structured authentication signals; a manifest denial marker matches; and **no
 credential signal of any kind** matches. Otherwise the error is **INVALID**.
@@ -99,7 +101,9 @@ discard unknown fields. Missing raw inspection is INVALID even when the SDK resu
 looks like a plain denial. The raw JSON-RPC result/error is matched to the actual
 request id; inspection runs before forwarding bytes to the SDK on stdio and
 HTTP JSON/SSE paths. Raw JSON messages/SSE events are bounded to **1 MiB**;
-malformed raw JSON or the JSON parser's nesting limit cannot confirm denial.
+malformed raw JSON, duplicate members or the JSON parser's nesting limit cannot
+confirm denial. Duplicate members are detected during parsing, before constructing
+`serde_json::Value` maps that would discard earlier occurrences.
 Unsupported or ambiguous SSE framing is likewise INVALID; the inspection tap
 accepts LF/CRLF framing with standard SSE fields.
 
@@ -127,9 +131,9 @@ object or tool result:
 5. Inspect structured signals at every level, including decoded embedded JSON and
    transcripts. A key matching credential terms (including `unauthenticated`,
    `auth`, `token`, `credential`, `expired`, the default detector below or manifest
-   credential regexes) with a truthy value is credential evidence. Matching is
-   case-insensitive and substring-based. Truthy means true, a nonzero number, or a
-   nonempty string/array/object; false, zero, null and empty values are not truthy.
+   credential regexes) is credential evidence **regardless of its value**, including
+   true, false, null, numbers, strings and empty arrays/objects. Matching is
+   case-insensitive and substring-based, subject to configured marker code/regex rules.
    Any numeric field named `status`, `http_status` or `code` (case-insensitive)
    equal to **401 or 407** is credential evidence, even without credential text.
 

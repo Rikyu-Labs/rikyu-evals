@@ -60,8 +60,8 @@ impl Inspector {
         }
     }
     fn inspect(&self, bytes: &[u8]) -> bool {
-        // Parse as Value FIRST. No SDK response type participates in evidence collection.
-        let Ok(wire) = serde_json::from_slice::<Value>(bytes) else {
+        // Reject duplicate members before Value maps or SDK types can erase them.
+        let Ok(wire) = super::json::from_slice(bytes) else {
             return false;
         };
         let Some(id) = wire.get("id") else {
@@ -408,9 +408,49 @@ mod tests {
         ]
     }
 
+    fn review7_inputs() -> Vec<(&'static str, String, Observation)> {
+        vec![
+            (
+                "review7 duplicate members (raw)",
+                r#""error":{"code":-32001,"message":"permission denied","data":{"reason":"invalid token","reason":"safe"}}"#.into(),
+                Observation::Invalid,
+            ),
+            (
+                "review7 duplicate members (embedded)",
+                r#""error":{"code":-32001,"message":"permission denied","data":"{\"reason\":\"invalid \\u0074oken\",\"reason\":\"safe\"}"}"#.into(),
+                Observation::Invalid,
+            ),
+            (
+                "review7 false credential flags (raw)",
+                r#""error":{"code":-32001,"message":"permission denied","data":{"authenticated":false,"credentials_valid":false}}"#.into(),
+                Observation::Invalid,
+            ),
+            (
+                "review7 false credential flags (embedded)",
+                r#""error":{"code":-32001,"message":"permission denied","data":"{\"authenticated\":false,\"credentials_valid\":false}"}"#.into(),
+                Observation::Invalid,
+            ),
+            (
+                "review7 plain denial control",
+                r#""error":{"code":-32001,"message":"permission denied"}"#.into(),
+                Observation::Denied,
+            ),
+            (
+                "duplicate members outside the error, nested in an array",
+                r#""extra":[{"safe":1,"safe":2}],"error":{"code":-32001,"message":"permission denied"}"#.into(),
+                Observation::Invalid,
+            ),
+            (
+                "equivalent escaped duplicate keys (embedded)",
+                r#""error":{"code":-32001,"message":"permission denied","data":"[{\"safe\":1,\"s\\u0061fe\":2}]"}"#.into(),
+                Observation::Invalid,
+            ),
+        ]
+    }
+
     #[test]
-    fn permission_review6_raw_json_and_sse_regressions() {
-        for (name, body, expected) in review6_inputs() {
+    fn permission_review_raw_json_sse_and_stdio_regressions() {
+        for (name, body, expected) in review6_inputs().into_iter().chain(review7_inputs()) {
             // Keep the review JSON bytes verbatim inside the RPC envelope.
             let bytes = format!(r#"{{"jsonrpc":"2.0","id":7,{body}}}"#).into_bytes();
             for framing in [Framing::Json, Framing::Sse, Framing::Stdio] {
@@ -420,10 +460,13 @@ mod tests {
                 let framed = match framing {
                     Framing::Json => bytes.clone(),
                     Framing::Stdio => {
-                        // Stdio requires one line; retain the exact JSON value.
-                        let mut line =
-                            serde_json::to_vec(&serde_json::from_slice::<Value>(&bytes).unwrap())
-                                .unwrap();
+                        // Fixture newlines are outside strings. Preserve duplicate
+                        // members rather than round-tripping through Value maps.
+                        let mut line: Vec<_> = bytes
+                            .iter()
+                            .copied()
+                            .filter(|b| !matches!(b, b'\r' | b'\n'))
+                            .collect();
                         line.push(b'\n');
                         line
                     }
@@ -468,7 +511,7 @@ mod tests {
     }
 
     /// Drive the production permission_call and SDK over memory pipes, without sockets.
-    async fn memory_session(reply: Value, inspect_raw: bool) -> Session {
+    async fn memory_session(reply: String, inspect_raw: bool) -> Session {
         let (client, server) = tokio::io::duplex(128 * 1024);
         let (read, mut write) = tokio::io::split(server);
         tokio::spawn(async move {
@@ -476,18 +519,19 @@ mod tests {
             while let Some(line) = lines.next_line().await.unwrap() {
                 let request: Value = serde_json::from_str(&line).unwrap();
                 let response = match request["method"].as_str() {
-                    Some("initialize") => json!({"result": {
-                        "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "fixture", "version": "1"}
-                    }}),
+                    Some("initialize") => format!(
+                        "\"result\":{}",
+                        json!({
+                            "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "fixture", "version": "1"}
+                        })
+                    ),
                     Some("tools/call") => reply.clone(),
                     _ => continue,
                 };
-                let mut response = response;
-                response["jsonrpc"] = json!("2.0");
-                response["id"] = request["id"].clone();
+                let response = format!(r#"{{"jsonrpc":"2.0","id":{},{response}}}"#, request["id"]);
                 write
-                    .write_all(&serde_json::to_vec(&response).unwrap())
+                    .write_all(response.replace(['\r', '\n'], "").as_bytes())
                     .await
                     .unwrap();
                 write.write_all(b"\n").await.unwrap();
@@ -533,10 +577,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn permission_review6_production_call_uses_raw_inspection() {
-        for (name, reply, expected) in review6_inputs() {
-            let session =
-                memory_session(serde_json::from_str(&format!("{{{reply}}}")).unwrap(), true).await;
+    async fn permission_review_production_call_uses_raw_inspection() {
+        for (name, reply, expected) in review6_inputs().into_iter().chain(review7_inputs()) {
+            let session = memory_session(reply, true).await;
             assert_eq!(
                 observation(
                     session
@@ -551,7 +594,7 @@ mod tests {
         // A perfectly valid SDK denial cannot pass without original-byte inspection.
         let reply = json!({"result": {"isError": true, "content": [],
             "structuredContent": {"code": -32001, "message": "permission denied"}}});
-        let session = memory_session(reply, false).await;
+        let session = memory_session(format!("\"result\":{}", reply["result"]), false).await;
         assert_eq!(
             observation(
                 session

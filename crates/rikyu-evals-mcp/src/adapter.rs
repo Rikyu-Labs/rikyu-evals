@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+mod json;
 pub(crate) mod raw;
 
 #[derive(Clone)]
@@ -442,16 +443,6 @@ fn permission_error_strings(
     credential_markers: &[rikyu_evals_core::principals::CredentialMarker],
     code: Option<i64>,
 ) -> Result<PermissionEvidence> {
-    fn truthy(value: &Value) -> bool {
-        match value {
-            Value::Null => false,
-            Value::Bool(value) => *value,
-            Value::Number(value) => value.as_f64() != Some(0.0),
-            Value::String(value) => !value.is_empty(),
-            Value::Array(value) => !value.is_empty(),
-            Value::Object(value) => !value.is_empty(),
-        }
-    }
     fn visit(
         value: &Value,
         decode_depth: usize,
@@ -469,7 +460,7 @@ fn permission_error_strings(
                 // Plain messages (including "permission denied") are terminal
                 // text. A JSON-looking string must decode, even if malformed.
                 let json_candidate = text.trim_start().starts_with(['{', '[', '"']);
-                let decoded = serde_json::from_str::<Value>(text);
+                let decoded = json::from_slice(text.as_bytes());
                 match decoded {
                     Ok(decoded) => {
                         if decode_depth >= PERMISSION_JSON_DECODE_DEPTH {
@@ -521,7 +512,7 @@ fn permission_error_strings(
                     let auth_status =
                         matches!(key_lower.as_str(), "status" | "http_status" | "code")
                             && matches!(value.as_f64(), Some(401.0 | 407.0));
-                    evidence.credential |= (credential_key && truthy(value)) || auth_status;
+                    evidence.credential |= credential_key || auth_status;
                     visit(value, decode_depth, evidence, credential_markers, code)?;
                 }
             }
