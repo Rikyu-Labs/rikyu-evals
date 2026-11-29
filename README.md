@@ -25,7 +25,16 @@ It produces evidence and per-model/client verdicts for release decisions.
 
 ## Status and installation
 
-The toolkit is open source under the [MIT license](LICENSE). The installation example below uses v0.1.3. Bring your own model keys (BYO); no model service or credits are included. Published binary packages cover macOS arm64 and Linux x86_64 (static musl). Other platforms require a source build and are not qualified release targets.
+The toolkit is open source under the [MIT license](LICENSE). Prebuilt binaries come with the first public release; until then, build from source (Rust with edition 2024 support):
+
+```text
+git clone https://github.com/Rikyu-Labs/rikyu-evals.git
+cd rikyu-evals
+cargo build --workspace --locked
+./target/debug/rikyu-evals --help
+```
+
+The binary installation example below uses v0.1.3, the last release built before the source opened; it applies once a public release with matching assets is published. Bring your own model keys (BYO); no model service or credits are included. Published binary packages cover macOS arm64 and Linux x86_64 (static musl). Other platforms require a source build and are not qualified release targets.
 
 Release packages target `linux-x86_64` and `macos-arm64` and include `SHA256SUMS`. Build from source if an archive is unavailable. Verify `SHA256SUMS` before use with `shasum -a 256 -c SHA256SUMS` on macOS, or `sha256sum -c SHA256SUMS` on stock Linux images that lack `shasum`.
 
