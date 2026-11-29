@@ -1,4 +1,5 @@
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -33,8 +34,8 @@ CONTROLS = {
 
 
 def run(folder, test):
-    env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_TARGET_DIR=str(ROOT / "target"), CARGO_TERM_COLOR="never")
-    result = subprocess.run(["cargo", "test", "--locked", "-p", "rikyu-evals-mcp", "--test", "stdio", test, "--", "--exact", "--nocapture"], cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    env = dict(os.environ, CARGO_NET_OFFLINE="true", CARGO_TARGET_DIR=os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target')), CARGO_TERM_COLOR="never")
+    result = subprocess.run([*test_command(), "--locked", "-p", "rikyu-evals-mcp", "--test", "stdio", test, "--", "--exact", "--nocapture"], cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     return result.returncode, result.stdout
 
 

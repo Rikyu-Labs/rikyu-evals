@@ -1,4 +1,5 @@
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -24,7 +25,7 @@ def main():
             if (ROOT / p).is_file():
                 (scratch / p).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / p, scratch / p)
-        env = dict(os.environ, CARGO_NET_OFFLINE='true', RIKYU_RENAME_INNER='1', CARGO_TARGET_DIR=str(ROOT / 'target'))
+        env = dict(os.environ, CARGO_NET_OFFLINE='true', RIKYU_RENAME_INNER='1', CARGO_TARGET_DIR=os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target')))
         controls = [
             ('NC-17', 'rikyu-evals-cli', 'rename', 'ac_14_1_nc_17_single_file_rename', 'crates/rikyu-evals-cli/tests/rename.rs'),
             ('NC-10', 'rikyu-evals-mcp', 'raw_proxy', 'ac_09_1_nc_10_raw_forwarding_bytes', 'crates/rikyu-evals-mcp/src/proxy.rs'),
@@ -32,7 +33,7 @@ def main():
         for control, package, suite, test, file in controls:
             path = scratch / file
             before = path.read_text()
-            command = ['cargo', 'test', '--locked', '-p', package, '--test', suite, test, '--', '--exact', '--nocapture']
+            command = [*test_command(), '--locked', '-p', package, '--test', suite, test, '--', '--exact', '--nocapture']
             def run(label):
                 result = subprocess.run(command, cwd=scratch, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 log.append(f'\n## {control} {label}\n```text\n$ {" ".join(command)}\n{result.stdout}\nexit: {result.returncode}\n```\n')

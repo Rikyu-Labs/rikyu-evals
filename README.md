@@ -126,6 +126,11 @@ No keys, paid calls, or real clients. The model id is a planning placeholder. Sn
 ./target/debug/rikyu-evals parity
 ```
 
+On Linux, `cargo run` injects `SSL_CERT_FILE`/`SSL_CERT_DIR` into child
+processes. HTTP(S) runs refuse these ambient CA overrides by design. Build
+first, then run `./target/debug/rikyu-evals` directly (or use
+`$CARGO_TARGET_DIR/debug/rikyu-evals` with a custom target directory).
+
 Expect 70 initial requests / 560 maximum requests in the plan, six covered tools, and 120 parity fixtures with no mismatches. These checks do not execute the plan.
 
 ## Concepts

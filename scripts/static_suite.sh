@@ -15,5 +15,5 @@ python3 scripts/release_unit_tests.py || status=1
 python3 scripts/third_party_notices.py --check || status=1
 python3 scripts/notices_decoy.py || status=1
 python3 scripts/static_controls.py || status=1
-cargo test --workspace --locked -j 4 --no-fail-fast || status=1
+python3 scripts/cargo_test.py --workspace --locked -j 4 --no-fail-fast || status=1
 exit "$status"

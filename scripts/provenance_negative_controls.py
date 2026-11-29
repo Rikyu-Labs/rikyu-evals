@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -36,7 +37,7 @@ for ident, test, old, new in mutations:
         assert source.read_text() == changed
         diff = ''.join(difflib.unified_diff(original.splitlines(True), changed.splitlines(True), fromfile='a/provenance.rs', tofile='b/provenance.rs'))
         (evidence / f'{ident}.diff').write_text(diff)
-        cmd = ['cargo', 'test', '--locked', '-p', 'rikyu-evals-cli', '--test', 'provenance', test, '--', '--exact', '--nocapture']
+        cmd = [*test_command(), '--locked', '-p', 'rikyu-evals-cli', '--test', 'provenance', test, '--', '--exact', '--nocapture']
         red = subprocess.run(cmd, cwd=root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (evidence / f'{ident}-red.log').write_text(red.stdout)
         assert red.returncode != 0 and f'test {test} ... FAILED' in red.stdout, red.stdout

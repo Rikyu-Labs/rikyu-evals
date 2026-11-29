@@ -1,4 +1,5 @@
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -21,9 +22,9 @@ CONTROLS = {
 }
 
 def run(folder, suite, test):
-    env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TERM_COLOR='never', CARGO_TARGET_DIR=str(ROOT / 'target'))
+    env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TERM_COLOR='never', CARGO_TARGET_DIR=os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target')))
     selector = ['--lib'] if suite == '--lib' else ['--test', suite]
-    result = subprocess.run(['cargo', 'test', '--locked', '-p', 'rikyu-evals-cli', *selector, test, '--', '--exact', '--nocapture'], cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    result = subprocess.run([*test_command(), '--locked', '-p', 'rikyu-evals-cli', *selector, test, '--', '--exact', '--nocapture'], cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     return result.returncode, result.stdout
 
 def main():
@@ -41,7 +42,7 @@ def main():
                     shutil.copytree(source, folder / name)
                 else:
                     shutil.copy2(source, folder / name)
-            env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TERM_COLOR='never', CARGO_TARGET_DIR=str(ROOT / 'target'))
+            env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TERM_COLOR='never', CARGO_TARGET_DIR=os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target')))
             build = subprocess.run(['cargo', 'build', '--locked', '-p', 'rikyu-evals-mcp', '--bin', 'rikyu-evals-sandbox'], cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             log.extend(['\nBuild local sandbox\n', build.stdout])
             assert build.returncode == 0, build.stdout

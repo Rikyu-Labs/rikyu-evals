@@ -1,4 +1,5 @@
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -67,13 +68,16 @@ def main():
         print(f'AC-14.1 changed files: {changed}; examined {len(paths)}; old-name matches: {len(matches)}', flush=True)
         assert not matches, matches
         env = dict(os.environ, CARGO_NET_OFFLINE='true', RIKYU_RENAME_INNER='1',
-                   CARGO_TARGET_DIR=str(ROOT / 'target'))
-        for command in [['cargo', 'build', '--locked', '--workspace'], ['cargo', 'test', '--locked', '--workspace', '--no-fail-fast']]:
+                   CARGO_TARGET_DIR=os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target')))
+        commands = [['cargo', 'build', '--locked', '--workspace'],
+                    [*test_command(), '--locked', '--workspace', '--no-fail-fast']]
+        for command in commands:
             result = subprocess.run(command, cwd=scratch, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             print('$ ' + ' '.join(command) + '\n' + result.stdout, flush=True)
             if result.returncode:
                 failed = set(re.findall(r'^test (\S+) \.\.\. FAILED$', result.stdout, re.M))
-                assert command[1] == 'test' and failed == KNOWN and 'Operation not permitted' in result.stdout, result.stdout
+                assert sys.platform == 'darwin' and command == commands[1], result.stdout
+                assert failed == KNOWN and 'Operation not permitted' in result.stdout, result.stdout
                 assert result.stdout.count('test result: FAILED') == 8, result.stdout
                 print('Only the twenty-one documented sandbox port-binding failures remain.', flush=True)
 

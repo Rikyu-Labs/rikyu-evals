@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -35,7 +36,7 @@ def main():
     package, target, test, file, old, new = CONTROLS[args.control]
     extras = EXTRA_MUTATIONS.get(args.control, [])
     log = ['# WHY: HTTP scratch mutation, baseline, red and exact-restore evidence.\n']
-    env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TARGET_DIR=str(ROOT / 'target'), CARGO_TERM_COLOR='never')
+    env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TARGET_DIR=os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target')), CARGO_TERM_COLOR='never')
     try:
         with tempfile.TemporaryDirectory(prefix='rikyu-http-control-') as temporary:
             folder = Path(temporary)
@@ -48,7 +49,7 @@ def main():
             build = subprocess.run(['cargo', 'build', '--locked', '--workspace'], cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             log.extend([f'build fixture binaries: exit {build.returncode}\n', build.stdout])
             assert build.returncode == 0, build.stdout
-            command = ['cargo', 'test', '--locked', '-p', package]
+            command = [*test_command(), '--locked', '-p', package]
             command += ['--test', target] if target else ['--lib']
             command += [test, '--', '--exact', '--nocapture']
             path = folder / file

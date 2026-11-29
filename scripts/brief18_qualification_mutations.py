@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: prove each qualification decoy red independently in a guarded scratch repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -53,7 +54,7 @@ CONTROLS = [
 
 
 def run(test):
-    command = ['cargo', 'test', '--locked', '-p', 'rikyu-evals-cli', '--test', 'qualification',
+    command = [*test_command(), '--locked', '-p', 'rikyu-evals-cli', '--test', 'qualification',
                test, '--', '--exact', '--nocapture']
     result = subprocess.run(command, cwd=ROOT, env=dict(os.environ, CARGO_NET_OFFLINE='true',
                             CARGO_TERM_COLOR='never'), capture_output=True, text=True)

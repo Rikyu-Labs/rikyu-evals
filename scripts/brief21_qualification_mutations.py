@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: NC-67 lands each independent decoy before reading the real CLI test result.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -54,7 +55,7 @@ CONTROLS = [
 
 
 def run(test):
-    result = subprocess.run(['cargo', 'test', '--locked', '-p', 'rikyu-evals-cli',
+    result = subprocess.run([*test_command(), '--locked', '-p', 'rikyu-evals-cli',
                              '--test', 'release_qualification', test, '--', '--exact', '--nocapture'],
                             cwd=ROOT, env=dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TERM_COLOR='never'),
                             capture_output=True, text=True)

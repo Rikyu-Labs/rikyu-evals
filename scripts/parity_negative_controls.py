@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -31,8 +32,8 @@ with tempfile.TemporaryDirectory(prefix='rikyu-parity-') as directory:
     assert path.read_text() == changed
     print('NC-47: mutation landed in scratch; diff BEFORE red run:', flush=True)
     print(''.join(difflib.unified_diff(original.splitlines(True), changed.splitlines(True), fromfile='parity.rs', tofile='parity.rs')), flush=True)
-    env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TARGET_DIR=str(ROOT / 'target'))
-    cmd = ['cargo', 'test', '--locked', '-p', 'rikyu-evals-cli', '--test', 'parity', 'nc_47_independent_expectation', '--', '--exact', '--nocapture']
+    env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TARGET_DIR=os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target')))
+    cmd = [*test_command(), '--locked', '-p', 'rikyu-evals-cli', '--test', 'parity', 'nc_47_independent_expectation', '--', '--exact', '--nocapture']
     def run():
         result = subprocess.run(cmd, cwd=scratch, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         print(result.stdout, flush=True)

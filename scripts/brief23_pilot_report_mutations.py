@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: NC-70 credits only landed decoys and the intended real CLI assertion, in scratch.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -38,7 +39,7 @@ CONTROLS = [
 
 def run(test, artifact):
     env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_BUILD_JOBS='4', CARGO_TERM_COLOR='never', PILOT_MUTATION_ARTIFACT_DIR=str(artifact))
-    result = subprocess.run(['cargo', 'test', '--locked', '-j', '4', '-p', 'rikyu-evals-cli', '--test', 'pilot_report', test, '--', '--exact', '--nocapture', '--include-ignored'], cwd=ROOT, env=env, capture_output=True, text=True)
+    result = subprocess.run([*test_command(), '--locked', '-j', '4', '-p', 'rikyu-evals-cli', '--test', 'pilot_report', test, '--', '--exact', '--nocapture', '--include-ignored'], cwd=ROOT, env=env, capture_output=True, text=True)
     return result.returncode, result.stdout + result.stderr
 
 
@@ -67,11 +68,13 @@ def main():
             source = before.decode()
             code, output = run(test, artifact)
             print(output, flush=True)
+            # A Docker-absent Rust test explicitly SKIPs with status zero. It is
+            # still unavailable evidence and cannot be a mutation baseline.
+            if 'observer unavailable' in output:
+                blocked.append(name)
+                print(f'{name}: incomplete (observer blocked); no semantic red credited', flush=True)
+                continue
             if code != 0:
-                if 'observer unavailable' in output:
-                    blocked.append(name)
-                    print(f'{name}: incomplete (observer blocked); no semantic red credited', flush=True)
-                    continue
                 raise AssertionError((name, 'baseline failed/blocked', output))
             seed_proof(output)
             print(f'{name}: baseline green', flush=True)

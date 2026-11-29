@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -24,7 +25,7 @@ def main():
     parser.add_argument('--log', type=Path, required=True)
     args = parser.parse_args()
     log = ['# WHY: NC-60 path/query mutation evidence; connector integration remains separately required.\n']
-    env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TARGET_DIR=str(ROOT / 'target'), CARGO_TERM_COLOR='never')
+    env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TARGET_DIR=os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target')), CARGO_TERM_COLOR='never')
     try:
         with tempfile.TemporaryDirectory(prefix='rikyu-http-control-') as temporary:
             folder = Path(temporary)
@@ -45,7 +46,7 @@ def main():
                 assert path.read_bytes() == source.encode()
                 if label == 'mutation':
                     log.extend(difflib.unified_diff(before.splitlines(True), after.splitlines(True), fromfile='a/' + FILE, tofile='b/' + FILE))
-                result = subprocess.run(['cargo', 'test', '--locked', '-p', 'rikyu-evals-cli', '--test', 'release', TEST, '--', '--exact', '--nocapture'], cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                result = subprocess.run([*test_command(), '--locked', '-p', 'rikyu-evals-cli', '--test', 'release', TEST, '--', '--exact', '--nocapture'], cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                 log.extend([f'\n{label}: exit {result.returncode}\n', result.stdout])
                 if label == 'mutation':
                     assert result.returncode != 0 and f'test {TEST} ... FAILED' in result.stdout

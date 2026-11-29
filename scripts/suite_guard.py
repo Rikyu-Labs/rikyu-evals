@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: NC-18/NC-19 gate the real Cargo collection before offline execution, without paid calls.
+from cargo_test import test_command
 import argparse
 import hashlib
 import json
@@ -44,7 +45,7 @@ def lanes(root):
 
 
 def count(root):
-    result = subprocess.run(['cargo', 'test', '--workspace', '--locked', '-j', '4', '--', '--list'], cwd=root,
+    result = subprocess.run([*test_command(), '--workspace', '--locked', '-j', '4', '--', '--list'], cwd=root,
                             env={**os.environ, 'CARGO_NET_OFFLINE': 'true'}, capture_output=True, text=True)
     if result.returncode:
         raise ValueError(result.stdout + result.stderr)

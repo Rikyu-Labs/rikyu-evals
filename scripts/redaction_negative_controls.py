@@ -1,4 +1,5 @@
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -48,7 +49,7 @@ def main():
     parser.add_argument('--log', type=Path)
     args = parser.parse_args()
     log = ['# WHY: retain actual baseline, mutation diff, red assertion, restoration and green output.\n']
-    env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TERM_COLOR='never', CARGO_TARGET_DIR=str(ROOT / 'target'))
+    env = dict(os.environ, CARGO_NET_OFFLINE='true', CARGO_TERM_COLOR='never', CARGO_TARGET_DIR=os.environ.get('CARGO_TARGET_DIR', str(ROOT / 'target')))
     try:
         with tempfile.TemporaryDirectory(prefix='rikyu-redaction-controls-') as temporary:
             folder = Path(temporary)
@@ -62,7 +63,7 @@ def main():
             for control in CONTROLS if args.control == 'all' else [args.control]:
                 test, file, old, new, reason = CONTROLS[control]
                 def run():
-                    result = subprocess.run(['cargo','test', '--locked','-p','rikyu-evals-cli','--test','redaction',test,'--','--exact','--nocapture'],cwd=folder,env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+                    result = subprocess.run([*test_command(), '--locked','-p','rikyu-evals-cli','--test','redaction',test,'--','--exact','--nocapture'],cwd=folder,env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
                     log.append(result.stdout)
                     return result
                 log.append(f'\n{control} baseline\n')

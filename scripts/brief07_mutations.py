@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # WHY: guard the caller and run all writes in a disposable repository.
+from cargo_test import test_command
 import sys
 sys.dont_write_bytecode = True
 from scratch_controls import isolated_main
@@ -44,7 +45,7 @@ for name, file, before, after, target, test in MUTATIONS:
     original = path.read_text()
     assert original.count(before) == 1, (name, 'mutation site not unique')
     changed = original.replace(before, after)
-    command = ['cargo', 'test', '--locked', '-p', 'rikyu-evals-cli', '--test', target, test, '--', '--exact', '--nocapture']
+    command = [*test_command(), '--locked', '-p', 'rikyu-evals-cli', '--test', target, test, '--', '--exact', '--nocapture']
     env = dict(os.environ, CARGO_NET_OFFLINE='true')
     with (OUT / (name + '.log')).open('w') as log:
         def emit(text):

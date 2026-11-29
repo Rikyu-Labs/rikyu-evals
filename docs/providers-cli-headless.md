@@ -1,6 +1,11 @@
 <!-- WHY: make the provider/CLI/headless slice and its offline verification reproducible. -->
 # Providers, CLI, headless client, and S0
 
+On Linux, `cargo run` injects `SSL_CERT_FILE`/`SSL_CERT_DIR` into child
+processes. HTTP(S) runs refuse these ambient CA overrides by design. Build
+first, then run `./target/debug/rikyu-evals` directly (or use
+`$CARGO_TARGET_DIR/debug/rikyu-evals` with a custom target directory).
+
 Historical scope: this document describes the initial provider and headless
 implementation slice. Current transports, isolation defaults, redaction, and
 qualification requirements are documented in the [user guide](../README.md),
@@ -20,7 +25,7 @@ The CLI embeds the seven bundled cases (14 variants). An alternate `--cases DIRE
 ## CLI
 
 ```sh
-cargo run -q -p rikyu-evals-cli -- plan \
+./target/debug/rikyu-evals plan \
   --model anthropic:claude-x --model openai:gpt-x --trials 5
 ```
 
@@ -37,10 +42,10 @@ The core's gated/advisory truth table remains authoritative: any-model forbid fa
 Offline replay:
 
 ```sh
-cargo run -q -p rikyu-evals-cli -- score \
+./target/debug/rikyu-evals score \
   --trace fixtures/traces/no-tool-0-en.jsonl \
   --case fixtures/cases/no-tool.yaml
-cargo run -q -p rikyu-evals-cli -- report --input PATH/report.json
+./target/debug/rikyu-evals report --input PATH/report.json
 ```
 
 `score` accepts `--variant` and `--trial-id`; the trial id can be inferred only for a single-trial trace. `report --output DIRECTORY` regenerates both formats without contacting any model or client. JSON includes raw summary counts and per-trial assessments; Markdown includes per-cell pass fractions, FAIL/INVALID/SKIP counts, runs examined beside forbid counts, token usage, and latency. Unknown token counts are JSON null / Markdown `n/a`. A total is unknown if any constituent turn omits that token count. Cached, cache-creation, and reasoning tokens are separate. No currency estimate is invented.
