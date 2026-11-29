@@ -29,8 +29,10 @@ jobs:
           toolchain: 1.96.0
       - name: Fetch locked dependencies
         run: cargo fetch --locked
+      # The hosted runner image exports SSL_CERT_FILE; the toolkit refuses an ambient CA
+      # (it must come through --ca-file so reports record it), so run tests without it.
       - name: cargo test
-        run: CARGO_NET_OFFLINE=true cargo test --workspace --locked
+        run: env -u SSL_CERT_FILE -u SSL_CERT_DIR CARGO_NET_OFFLINE=true cargo test --workspace --locked --no-fail-fast
       - name: release unit tests
         run: python3 scripts/release_unit_tests.py
       - name: docs check
