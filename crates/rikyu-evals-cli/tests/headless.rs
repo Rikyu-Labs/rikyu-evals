@@ -20,6 +20,7 @@ fn config(temp: &Path, mode: &str) -> HeadlessConfig {
     fs::write(&binary,format!("#!/bin/sh\n# WHY: invoke a local fake client, never the real client.\nexec /usr/bin/python3 '{}' '{mode}' \"$@\"\n",script.display())).unwrap();
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
     HeadlessConfig {
+        state_mode: Default::default(),
         client_isolation: Default::default(),
         binary,
         sandbox: sandbox(),
@@ -736,4 +737,35 @@ fn run_id_rejected_before_output() {
     assert!(!out.status.success());
     assert!(!escaped.exists());
     assert!(String::from_utf8_lossy(&out.stderr).contains("invalid run id"));
+}
+
+#[tokio::test]
+async fn headless_state_none_suppresses_snapshots_and_observe_does_not_seed_fixture() {
+    use rikyu_evals_cli::runner::StateMode;
+    for mode in [StateMode::None, StateMode::Observe] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = config(temp.path(), "good");
+        config.state_mode = mode;
+        let report = run_headless(&[case("no-tool")], &config).await.unwrap();
+        assert!(
+            report.rows.iter().all(|r| r.verdict == "PASS"),
+            "{report:?}"
+        );
+        for row in &report.rows {
+            let text = fs::read_to_string(&row.trace).unwrap();
+            assert_eq!(text.contains("state_snapshot"), mode == StateMode::Observe);
+        }
+        let definition: Value = serde_json::from_slice(
+            &fs::read(config.directory.join("client-test-0.mcp.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            definition["mcpServers"]["sandbox"]["env"]["RIKYU_EVALS_FIXTURE"],
+            "empty"
+        );
+        assert_eq!(
+            definition["mcpServers"]["sandbox"]["env"]["RIKYU_EVALS_STATE_MODE"],
+            mode.as_str()
+        );
+    }
 }

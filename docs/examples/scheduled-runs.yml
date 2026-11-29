@@ -1,0 +1,84 @@
+# WHY: demonstrate exploratory production and deploy-triggered pre-production checks without installing automation.
+# Copy to .github/workflows only after configuring your own reviewed read-only cases and secrets.
+# The MCP tokens must be scoped read-only by your server; GITHUB_TOKEN cannot grant MCP permissions.
+# A deployment system sends repository_dispatch type preproduction-ready after the deployment is ready.
+name: Example scheduled MCP evaluations
+on:
+  schedule:
+    - cron: '0 12 * * *' # Nightly at 19:00 Asia/Bangkok (UTC+7).
+  workflow_dispatch:
+  repository_dispatch:
+    types: [preproduction-ready]
+permissions:
+  contents: read
+concurrency:
+  group: example-evals-${{ github.event_name == 'schedule' && 'production' || 'preproduction' }}
+  cancel-in-progress: false
+jobs:
+  nightly-production:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build reviewed source with locked dependencies
+        run: cargo build --locked -p rikyu-evals-cli
+      - name: Evaluate production with a read-only MCP token
+        env:
+          MCP_URL: ${{ secrets.PRODUCTION_MCP_URL }}
+          UPSTREAM_HEADERS: ${{ secrets.PRODUCTION_MCP_READONLY_HEADERS }} # Authorization: Bearer <read-only token, >=8 chars>
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MODEL_ID: ${{ secrets.EVAL_MODEL_ID }}
+        run: |
+          set -eu
+          ./target/debug/rikyu-evals run --allow-unqualified --state-mode none \
+            --server-url "$MCP_URL" --server-header-env UPSTREAM_HEADERS \
+            --cases evals/production-readonly/cases --ontology evals/production-readonly/ontology.yaml \
+            --fixtures evals/production-readonly/fixtures.yaml \
+            --model "openai:$MODEL_ID" --trials 1 --max-calls 20 \
+            --output evals/reports/production
+      - name: Retain UNQUALIFIED exploratory evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: exploratory-production-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evals/reports/production
+          if-no-files-found: error
+          retention-days: 7
+  post-deploy-preproduction:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build reviewed source with locked dependencies
+        run: cargo build --locked -p rikyu-evals-cli
+      - name: Evaluate ready pre-production with a read-only MCP token
+        env:
+          MCP_URL: ${{ secrets.PREPRODUCTION_MCP_URL }}
+          UPSTREAM_HEADERS: ${{ secrets.PREPRODUCTION_MCP_READONLY_HEADERS }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MODEL_ID: ${{ secrets.EVAL_MODEL_ID }}
+        run: |
+          set -eu
+          ./target/debug/rikyu-evals run --allow-unqualified --state-mode none \
+            --server-url "$MCP_URL" --server-header-env UPSTREAM_HEADERS \
+            --cases evals/preproduction-readonly/cases --ontology evals/preproduction-readonly/ontology.yaml \
+            --fixtures evals/preproduction-readonly/fixtures.yaml \
+            --model "openai:$MODEL_ID" --trials 1 --max-calls 20 \
+            --output evals/reports/preproduction
+      - name: Retain UNQUALIFIED exploratory evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: exploratory-preproduction-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evals/reports/preproduction
+          if-no-files-found: error
+          retention-days: 7
+# Configure both evals/*-readonly suites before use. Credentials are only secrets.* values.
+# No event payload supplies shell text, target URLs, credentials or unreviewed source refs.
+# --allow-unqualified is deliberate: these reports carry UNQUALIFIED and are not release approval.

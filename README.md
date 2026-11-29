@@ -151,7 +151,7 @@ Five trials are diagnostic, not statistical certification. A missing state adapt
 
 ## Your own MCP server
 
-Testing your server requires your own cases, ontology, fixtures and state integration. Start from [fixture authoring](fixtures/README.md). The CLI's stdio executable selector is named `--sandbox` even for another server. It takes an executable path, not a shell command with arguments; provide an executable wrapper if arguments are needed. A server must support the pinned initialize handshake and tool listing. The API runner always calls `rikyu/reset` and `rikyu/snapshot` before requesting a model response, even for no-tool cases without state assertions. All API runs therefore need a state adapter; state-dependent cases additionally use the full `rikyu/reset`, `rikyu/settle`, `rikyu/snapshot`, and `rikyu/events` adapter contract; see [MCP modules](crates/rikyu-evals-mcp/README.md). Arbitrary servers do not automatically provide it.
+Testing your server requires your own cases, ontology and fixtures. State integration is optional for cases whose verdict needs only tool trajectories and tool forbids. Start from [fixture authoring](fixtures/README.md). The CLI's stdio executable selector is named `--sandbox` even for another server. It takes an executable path, not a shell command with arguments; provide an executable wrapper if arguments are needed. A server must support the pinned initialize handshake and tool listing. The default API state mode calls `rikyu/reset` and `rikyu/snapshot` before requesting a model response. Use `--state-mode none` for tool-only evaluation of servers without a state adapter, or `observe` to probe snapshot support without reset. Reset mode uses the full `rikyu/reset`, `rikyu/settle`, `rikyu/snapshot`, and `rikyu/events` adapter contract; see [MCP modules](crates/rikyu-evals-mcp/README.md). Arbitrary servers do not automatically provide it.
 
 Set `SERVER_BIN`, `CASES_DIR`, `ONTOLOGY_FILE`, `FIXTURES_FILE`, and a selectable `ANTHROPIC_MODEL` before this live example. Supply `ANTHROPIC_API_KEY` through your environment, never a committed file:
 
@@ -165,7 +165,32 @@ Streamable HTTP runs use `--server-url`. Set `SERVER_URL` to an `https://` or lo
 rikyu-evals run --allow-unqualified --server-url "${SERVER_URL:?}" --tool-snapshot "${TOOL_SNAPSHOT:?}" --cases "${CASES_DIR:?}" --ontology "${ONTOLOGY_FILE:?}" --fixtures "${FIXTURES_FILE:?}" --model "anthropic:${ANTHROPIC_MODEL:?}" --trials 1 --max-calls 8
 ```
 
-Supply upstream authentication with `--server-header-env VAR` (header lines read from an environment variable) or `--server-header-file PATH` (one `NAME: VALUE` per line) so the secret stays out of shell history and process listings; repeated `--server-header 'NAME: VALUE'` also works. Every header value, and the parameter after an auth scheme such as `Bearer`, is scrubbed from traces and reports; a credential whose secret part is shorter than 8 characters is refused (exit 2) because it cannot be scrubbed safely. HTTPS MCP upstreams use rustls with OS trust roots through a single loader. Optional `--ca-file PATH` adds a PEM private CA; reports record `trust.ca_file: provided` and its SHA-256 digest, and CA changes expire release evidence as `trust policy changed`. Certificate and hostname verification cannot be disabled. Redirects are refused; plaintext upstreams must be loopback (including resolved localhost). HTTP(S) headless runs use the recording proxy only: the client receives a plain loopback `/runs/<token>/mcp` URL, while upstream headers and the CA path stay in the proxy. Provider HTTPS endpoints are supported. `--server-url` conflicts with `--sandbox` and `--release`; release HTTP target identity instead comes from release configuration. Protocol revision is pinned to `2025-06-18`; qualification is enforced before execution. Both bundled profiles are currently unqualified: exploratory runs require `--allow-unqualified` and carry `UNQUALIFIED` in the header and every report row set (`qualification.status: unqualified` in JSON). A qualified profile requires `status: qualified`, nonempty `spec_urls`, `read_date`, `evidence_ref`, and `tested_source_revision`. `run --release` requires a qualified profile and rejects `--allow-unqualified`; unqualified or unmarked cached evidence cannot satisfy it.
+Choose `--state-mode reset|observe|none` for API or headless trials:
+
+| Mode | State behavior |
+| --- | --- |
+| `reset` (default) | API trials reset the case fixture, snapshot, settle and collect events as before. The headless sandbox seeds the fixture; the headless HTTP proxy retains its existing behavior without automatic state evidence. |
+| `observe` | Never reset or seed the case fixture. Probe `rikyu/snapshot` once before each trial; if supported, snapshot after execution and request events when an event forbid requires them. No `rikyu/settle` call. Unavailable snapshots/events remain missing evidence. |
+| `none` | Never send any `rikyu/*` request or collect state evidence. Score tool trajectories and tool forbids normally. |
+
+Final-state assertions and event-based forbids require state evidence. Without it,
+a trial is INVALID (`no state adapter`), while an observed tool forbid still
+establishes FAIL. Observe mode does not guarantee fixture isolation or settled
+state. The bundled headless stdio sandbox observes its own fresh empty state in
+observe mode; none mode suppresses its snapshots/events.
+
+Reports explicitly record `observe`/`none` in the run header and JSON `state_mode`
+(report schema 1.1). Omission means `reset` in schema 1.0, preserving existing
+default report bytes. Release runs require `reset` before consulting cached
+evidence: release evidence 1.0 cannot bind alternate state policies or prove
+fixture isolation. This conservative rule also applies to trajectory-only suites.
+
+For scheduled exploratory production and post-deploy pre-production runs, adapt
+[the GitHub Actions example](docs/examples/scheduled-runs.yml). It uses `none`,
+read-only upstream credentials and `--allow-unqualified`; reports carry UNQUALIFIED.
+The file is an example, not an installed workflow.
+
+Supply upstream authentication with `--server-header-env VAR` (header lines read from an environment variable) or `--server-header-file PATH` (one `NAME: VALUE` per line) so the secret stays out of shell history and process listings; repeated `--server-header 'NAME: VALUE'` also works. Every header value, and the parameter after an auth scheme such as `Bearer`, is scrubbed from traces and reports; a credential whose secret part is shorter than 8 characters is refused (exit 2) because it cannot be scrubbed safely. HTTPS MCP upstreams use rustls with OS trust roots through a single loader. Optional `--ca-file PATH` adds a PEM private CA; reports record `trust.ca_file: provided` and its SHA-256 digest, and CA changes expire release evidence as `trust policy changed`. Certificate and hostname verification cannot be disabled. Redirects are refused; plaintext upstreams must be loopback (including resolved localhost). HTTP(S) headless runs use the recording proxy only: the client receives a plain loopback `/runs/<token>/mcp` URL, while upstream headers and the CA path stay in the proxy. Provider HTTPS endpoints are supported. `--server-url` conflicts with `--sandbox` and `--release`; release HTTP target identity instead comes from release configuration. All three header flags also apply to `run --release` HTTP targets, including schema discovery, API execution and the headless proxy; credentials stay out of release configuration and saved evidence. Protocol revision is pinned to `2025-06-18`; qualification is enforced before execution. Both bundled profiles are currently unqualified: exploratory runs require `--allow-unqualified` and carry `UNQUALIFIED` in the header and every report row set (`qualification.status: unqualified` in JSON). A qualified profile requires `status: qualified`, nonempty `spec_urls`, `read_date`, `evidence_ref`, and `tested_source_revision`. `run --release` requires a qualified profile and rejects `--allow-unqualified`; unqualified or unmarked cached evidence cannot satisfy it.
 
 ## API models and real clients
 

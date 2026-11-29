@@ -1,0 +1,101 @@
+{
+  "cells": [
+    {
+      "fail": 0,
+      "forbid_hits": 0,
+      "gated": true,
+      "intent": "no-tool",
+      "invalid": 0,
+      "model": "script",
+      "pass": 1,
+      "pass_rate": "1/1",
+      "qualification": {
+        "status": "unqualified"
+      },
+      "risk": "low",
+      "runs_examined": 1,
+      "skip": 0,
+      "trials": 1,
+      "variant": 0
+    }
+  ],
+  "cost": "not estimated (no price table)",
+  "counts": {
+    "cases_attempted": 1,
+    "fail": 0,
+    "forbid_hits": 0,
+    "invalid": 0,
+    "pass": 1,
+    "runs_examined": 1,
+    "skip": 0,
+    "trials_attempted": 1
+  },
+  "errors": [],
+  "findings": [],
+  "intents": [
+    {
+      "intent": "no-tool",
+      "isolation_mode": null,
+      "model": "script",
+      "pass": 1,
+      "pass_rate": "1/1",
+      "qualification": {
+        "status": "unqualified"
+      },
+      "trials": 1
+    }
+  ],
+  "partial": false,
+  "pending": 0,
+  "plan": {
+    "cases": 1,
+    "max_turns": 8,
+    "models": 1,
+    "planned_requests": 1,
+    "trials": 1,
+    "upper_bound_requests": 8,
+    "variants": 1
+  },
+  "qualification": {
+    "status": "unqualified"
+  },
+  "release": false,
+  "requests": 1,
+  "rows": [
+    {
+      "assessment": {},
+      "client": null,
+      "complete": true,
+      "error": null,
+      "forbid_hits": 0,
+      "gated": true,
+      "intent": "no-tool",
+      "latency_ms": 1,
+      "model": "script",
+      "qualification": {
+        "status": "unqualified"
+      },
+      "requests": 1,
+      "risk": "low",
+      "trace": "traces/synthetic.jsonl",
+      "trial": 0,
+      "trial_id": "slice1-golden/no-tool/0/script/0",
+      "usage": {
+        "cache_creation": null,
+        "cached": null,
+        "input": null,
+        "output": null,
+        "reasoning": null
+      },
+      "variant": 0,
+      "verdict": "PASS"
+    }
+  ],
+  "run_id": "slice1-golden",
+  "schema_version": "1.0",
+  "tokens_missing": "n/a",
+  "trust": {
+    "ca_file": null,
+    "ca_sha256": null
+  }
+}

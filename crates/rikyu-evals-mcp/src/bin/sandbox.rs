@@ -21,9 +21,19 @@ async fn main() -> Result<()> {
         let trial = std::env::var("RIKYU_EVALS_TRIAL_ID")?;
         let fixture = std::env::var("RIKYU_EVALS_FIXTURE")?;
         let recorder = Recorder::resume(std::path::Path::new(&path), &run)?;
-        let server = RecordingSandbox::new(recorder, trial, &fixture)?
-            .serve(rmcp::transport::stdio())
-            .await?;
+        let mode = std::env::var("RIKYU_EVALS_STATE_MODE").unwrap_or_else(|_| "reset".into());
+        if !matches!(mode.as_str(), "reset" | "observe" | "none") {
+            return Err("invalid state mode".into());
+        }
+        let fixture = if mode == "reset" {
+            fixture.as_str()
+        } else {
+            "empty"
+        };
+        let server =
+            RecordingSandbox::with_state_observation(recorder, trial, fixture, mode != "none")?
+                .serve(rmcp::transport::stdio())
+                .await?;
         server.waiting().await?;
         return Ok(());
     }

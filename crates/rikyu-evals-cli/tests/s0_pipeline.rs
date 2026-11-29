@@ -146,6 +146,7 @@ async fn ac_09_5_nc_37_fake_client_provider_twelve_cell_pipeline() {
             turns: Mutex::new(turns),
         })],
         &RunConfig {
+            state_mode: Default::default(),
             run_id: "s0-api".into(),
             directory: temp.path().join("api"),
             server: StdioServer::new(sandbox()),
@@ -161,6 +162,7 @@ async fn ac_09_5_nc_37_fake_client_provider_twelve_cell_pipeline() {
     let client = run_headless(
         &cases,
         &HeadlessConfig {
+            state_mode: Default::default(),
             binary,
             sandbox: sandbox(),
             http: None,

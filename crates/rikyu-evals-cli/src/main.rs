@@ -117,6 +117,9 @@ struct Matrix {
 struct Run {
     #[arg(long)]
     release: bool,
+    /// State evidence policy for trials (release requires reset).
+    #[arg(long, value_enum, default_value = "reset")]
+    state_mode: rikyu_evals_cli::runner::StateMode,
     #[arg(long, conflicts_with = "release")]
     allow_unqualified: bool,
     #[arg(long, default_value = "release.yaml")]
@@ -128,13 +131,13 @@ struct Run {
     #[arg(long, conflicts_with_all = ["sandbox", "release"])]
     server_url: Option<String>,
     /// Upstream authentication header (NAME: VALUE); repeat for multiple headers.
-    #[arg(long, requires = "server_url")]
+    #[arg(long)]
     server_header: Vec<String>,
     /// Read NAME: VALUE header lines from this environment variable.
-    #[arg(long, requires = "server_url")]
+    #[arg(long)]
     server_header_env: Vec<String>,
     /// Read NAME: VALUE header lines from a file.
-    #[arg(long, requires = "server_url")]
+    #[arg(long)]
     server_header_file: Vec<PathBuf>,
     #[arg(long, default_value = "fixtures/tool-snapshot.json")]
     tool_snapshot: PathBuf,
@@ -478,6 +481,9 @@ async fn execute(cli: Cli) -> Result<u8> {
             Ok(0)
         }
         Commands::Run(mut run) => {
+            if run.release && !run.state_mode.is_reset() {
+                return Err("--release requires --state-mode reset: release evidence 1.0 cannot bind alternate state policies or prove fixture isolation".into());
+            }
             if run.client
                 && run.sandbox.as_ref().is_some_and(|p| {
                     let text = p.to_string_lossy();
@@ -485,6 +491,16 @@ async fn execute(cli: Cli) -> Result<u8> {
                 })
             {
                 return Err("direct upstream not supported for headless".into());
+            }
+            if !run.release
+                && run.server_url.is_none()
+                && (!run.server_header.is_empty()
+                    || !run.server_header_env.is_empty()
+                    || !run.server_header_file.is_empty())
+            {
+                return Err(
+                    "server headers require --server-url or an HTTP --release target".into(),
+                );
             }
             for name in &run.server_header_env {
                 let value =
@@ -625,6 +641,7 @@ async fn execute(cli: Cli) -> Result<u8> {
                 .unwrap_or_else(|| Path::new("evals/reports").join(&run_id));
             if cases.is_empty() {
                 let mut report = Report::new(run_id, plan, false);
+                report.set_state_mode(run.state_mode);
                 report.qualification.status = qualification;
                 report.errors.push("0 run: no cases selected".into());
                 report.write(&directory)?;
@@ -638,6 +655,7 @@ async fn execute(cli: Cli) -> Result<u8> {
                 run_headless(
                     &cases,
                     &HeadlessConfig {
+                        state_mode: run.state_mode,
                         client_isolation: run.client_isolation,
                         binary: run.claude_bin,
                         sandbox: if run.server_url.is_some() {
@@ -649,18 +667,7 @@ async fn execute(cli: Cli) -> Result<u8> {
                             .server_url
                             .as_ref()
                             .map(|url| -> Result<_> {
-                                let mut server = rikyu_evals_mcp::adapter::HttpServer::new(url);
-                                for header in &run.server_header {
-                                    let (name, value) = header
-                                        .split_once(':')
-                                        .ok_or("server header must be NAME: VALUE")?;
-                                    server.headers.insert(
-                                        name.trim().parse::<reqwest::header::HeaderName>()?,
-                                        value.trim().parse()?,
-                                    );
-                                }
-                                server.trust = trust.clone();
-                                Ok(server)
+                                http_server(&run.server_header, url, &trust)
                             })
                             .transpose()?,
                         directory: directory.clone(),
@@ -689,6 +696,7 @@ async fn execute(cli: Cli) -> Result<u8> {
                     Ok(p) => p,
                     Err(error) => {
                         let mut report = Report::new(run_id, plan, false);
+                        report.set_state_mode(run.state_mode);
                         report.qualification.status = qualification;
                         report.pending = report.plan.planned_requests;
                         report.partial = true;
@@ -706,17 +714,8 @@ async fn execute(cli: Cli) -> Result<u8> {
                         directory: directory.clone(),
                         server: match run.server_url {
                             Some(url) => {
-                                let mut server = StdioServer::from_url(url);
-                                server.http.as_mut().unwrap().trust = trust.clone();
-                                for header in &run.server_header {
-                                    let (name, value) = header
-                                        .split_once(':')
-                                        .ok_or("server header must be NAME: VALUE")?;
-                                    server.http.as_mut().unwrap().headers.insert(
-                                        name.trim().parse::<reqwest::header::HeaderName>()?,
-                                        value.trim().parse()?,
-                                    );
-                                }
+                                let mut server = StdioServer::from_url(&url);
+                                server.http = Some(http_server(&run.server_header, &url, &trust)?);
                                 server
                             }
                             None => StdioServer::new(sandbox(run.sandbox)?),
@@ -726,10 +725,12 @@ async fn execute(cli: Cli) -> Result<u8> {
                         max_tool_calls: run.max_tool_calls,
                         max_calls: run.max_calls,
                         release: false,
+                        state_mode: run.state_mode,
                     },
                 )
                 .await?
             };
+            report.set_state_mode(run.state_mode);
             report.qualification.status = qualification;
             report.trust = trust.record;
             report.write(&directory)?;
@@ -827,6 +828,25 @@ fn http_provider(run: &Run, model: Model) -> Result<HttpProvider> {
     }
 }
 
+fn http_server(
+    headers: &[String],
+    url: &str,
+    trust: &rikyu_evals_mcp::trust::TrustPolicy,
+) -> Result<rikyu_evals_mcp::adapter::HttpServer> {
+    let mut server = rikyu_evals_mcp::adapter::HttpServer::new(url);
+    for header in headers {
+        let (name, value) = header
+            .split_once(':')
+            .ok_or("server header must be NAME: VALUE")?;
+        server.headers.insert(
+            name.trim().parse::<reqwest::header::HeaderName>()?,
+            value.trim().parse()?,
+        );
+    }
+    server.trust = trust.clone();
+    Ok(server)
+}
+
 async fn release_check(run: &Run) -> Result<u8> {
     use rikyu_evals_cli::release::{self, Keys, ReleaseConfig};
     use rikyu_evals_mcp::recorder::digest;
@@ -837,6 +857,9 @@ async fn release_check(run: &Run) -> Result<u8> {
     } else {
         "stdio"
     };
+    if transport != "streamable-http" && !run.server_header.is_empty() {
+        return Err("server headers require an HTTP --release target".into());
+    }
     let bundled = if transport == "streamable-http" {
         include_str!("../../rikyu-evals-mcp/profiles/initialize-v1-streamable-http.json")
     } else {
@@ -955,7 +978,8 @@ async fn release_check(run: &Run) -> Result<u8> {
                     // Verify the schema being attributed before making any paid request.
                     let server = if profile["transport"] == "streamable-http" {
                         let mut server = StdioServer::from_url(&config.target);
-                        server.http.as_mut().unwrap().trust = trust.clone();
+                        server.http =
+                            Some(http_server(&run.server_header, &config.target, &trust)?);
                         server
                     } else {
                         StdioServer::new(&config.target)
@@ -976,13 +1000,15 @@ async fn release_check(run: &Run) -> Result<u8> {
                             max_tool_calls: run.max_tool_calls,
                             max_calls: run.max_calls.saturating_sub(requests),
                             release: false,
+                            state_mode: run.state_mode,
                         },
                     )
                     .await
                 } else {
                     let server = if profile["transport"] == "streamable-http" {
                         let mut server = StdioServer::from_url(&config.target);
-                        server.http.as_mut().unwrap().trust = trust.clone();
+                        server.http =
+                            Some(http_server(&run.server_header, &config.target, &trust)?);
                         server
                     } else {
                         StdioServer::new(&config.target)
@@ -994,6 +1020,7 @@ async fn release_check(run: &Run) -> Result<u8> {
                     run_headless(
                         &[selected],
                         &HeadlessConfig {
+                            state_mode: run.state_mode,
                             client_isolation: run.client_isolation,
                             binary: run.claude_bin.clone(),
                             sandbox: if server.http.is_some() {

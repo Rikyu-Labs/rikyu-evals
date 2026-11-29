@@ -40,3 +40,20 @@ fn short_header_credential_is_refused_before_any_run() {
         );
     }
 }
+
+#[test]
+fn release_short_header_is_refused_before_loading_configuration() {
+    let output = command()
+        .args([
+            "run",
+            "--release",
+            "--server-header",
+            "Authorization: Bearer DECOY77",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot be scrubbed"));
+    assert!(!stderr.contains("DECOY77"));
+}

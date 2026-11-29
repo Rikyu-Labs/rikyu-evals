@@ -43,3 +43,16 @@ and any row with forbid hits. Each has deterministic `F-0001` style ids,
 `trial_id`, `intent`, `verdict`, and `forbid_hits`. Older reports remain readable
 by existing readers, but `pilot-report` requires the persisted findings list.
 The report digest hashes the exact file bytes, without reserialization.
+
+## Report 1.1 — 2026-11-29: explicit nondefault state mode
+
+API and headless reports for `run --state-mode observe|none` declare schema 1.1
+and add `state_mode` (`observe` or `none`) plus a Markdown run-header line.
+Each nondefault trial assessment records `state_available`; unavailable evidence
+also carries `state_unavailable_reason`, including for otherwise passing tool-only cases.
+Schema 1.0 reports omit this field and mean `reset`; default runs retain exact
+legacy output bytes. Readers default an absent field to reset and retain the
+field when regenerating reports. This compatibility representation avoids
+rewriting existing default-mode reports. Cases, traces and release
+evidence/configuration retain their current schemas. Release requires reset
+before cache reuse because evidence 1.0 cannot distinguish alternate policies.

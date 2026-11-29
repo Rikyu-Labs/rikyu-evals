@@ -15,6 +15,7 @@ use std::sync::Mutex;
 
 pub struct RecordingSandbox {
     sandbox: Sandbox,
+    state_observable: bool,
     recorder: Recorder,
     trial: String,
     connection: String,
@@ -26,7 +27,16 @@ pub struct RecordingSandbox {
 }
 impl RecordingSandbox {
     pub fn new(recorder: Recorder, trial: String, fixture: &str) -> Result<Self> {
+        Self::with_state_observation(recorder, trial, fixture, true)
+    }
+    pub fn with_state_observation(
+        recorder: Recorder,
+        trial: String,
+        fixture: &str,
+        state_observable: bool,
+    ) -> Result<Self> {
         Ok(Self {
+            state_observable,
             sandbox: Sandbox::seeded(fixture)?,
             connection: recorder.connection_id(),
             recorder,
@@ -44,6 +54,9 @@ impl RecordingSandbox {
             .map_err(|_| ErrorData::internal_error("trace write failed", None))
     }
     fn snapshot(&self, phase: Phase) -> std::result::Result<(), ErrorData> {
+        if !self.state_observable {
+            return Ok(());
+        }
         let (snapshot, events) = self.sandbox.evidence();
         let mut cursor = self.events.lock().unwrap();
         for event in &events[*cursor..] {

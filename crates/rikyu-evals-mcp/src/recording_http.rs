@@ -1,11 +1,12 @@
 // WHY: an SDK-backed headless MCP boundary keeps upstream TLS/auth in the recorder process.
+use crate::state::StateAdapter;
 use crate::{
     Result,
     adapter::{HttpServer, Session},
     http::HttpHost,
     recorder::{Recorder, digest, timestamp},
 };
-use rikyu_evals_core::trace::RecordKind;
+use rikyu_evals_core::trace::{Phase, RecordKind};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::*,
@@ -24,6 +25,15 @@ pub struct HeadlessProxy {
 }
 impl HeadlessProxy {
     pub async fn start(server: HttpServer, recorder: Recorder, trial: String) -> Result<Self> {
+        Self::start_with_observation(server, recorder, trial, false, false).await
+    }
+    pub async fn start_with_observation(
+        server: HttpServer,
+        recorder: Recorder,
+        trial: String,
+        observe: bool,
+        events_required: bool,
+    ) -> Result<Self> {
         crate::recorder::require_protectable_headers(&server.headers)?;
         recorder.set_transport("streamable-http")?;
         recorder.protect_credentials(
@@ -34,6 +44,10 @@ impl HeadlessProxy {
                 .map(str::to_owned),
         );
         let handler = Arc::new(RecordingHttp {
+            observe,
+            events_required,
+            before_attempted: Mutex::new(false),
+            cursor: Mutex::new(None),
             connection: recorder.connection_id(),
             recorder,
             trial,
@@ -68,6 +82,31 @@ impl HeadlessProxy {
     pub async fn close(self) -> Result<()> {
         self.config.cancellation_token.cancel();
         if let Some(session) = self.handler.session.lock().await.take() {
+            if self.handler.observe && self.handler.cursor.lock().unwrap().is_some() {
+                self.handler.snapshot(&session, Phase::After).await?;
+                if self.handler.events_required {
+                    let cursor = self.handler.cursor.lock().unwrap().unwrap();
+                    match session.state_adapter().events(cursor).await {
+                        Ok(events) => {
+                            for event in events {
+                                self.handler.recorder.append(RecordKind::Event {
+                                    trial_id: self.handler.trial.clone(),
+                                    event,
+                                })?;
+                            }
+                        }
+                        Err(_) => {
+                            self.handler.recorder.append(RecordKind::StateSnapshot {
+                                trial_id: self.handler.trial.clone(),
+                                phase: Phase::After,
+                                snapshot: Default::default(),
+                                event_cursor: None,
+                                failure: Some(rikyu_evals_core::StateFailure::NoStateAdapter),
+                            })?;
+                        }
+                    }
+                }
+            }
             session.close().await?;
         }
         self.handler.recorder.append(RecordKind::ConnectionClosed {
@@ -83,6 +122,10 @@ impl Drop for HeadlessProxy {
 }
 
 struct RecordingHttp {
+    observe: bool,
+    events_required: bool,
+    before_attempted: Mutex<bool>,
+    cursor: Mutex<Option<u64>>,
     server: HttpServer,
     recorder: Recorder,
     trial: String,
@@ -94,6 +137,21 @@ struct RecordingHttp {
     calls: Mutex<u64>,
 }
 impl RecordingHttp {
+    async fn snapshot(&self, session: &Session, phase: Phase) -> Result<()> {
+        if let Ok((snapshot, cursor)) = session.state_adapter().snapshot().await {
+            if phase == Phase::Before {
+                *self.cursor.lock().unwrap() = Some(cursor);
+            }
+            self.recorder.append(RecordKind::StateSnapshot {
+                trial_id: self.trial.clone(),
+                phase,
+                snapshot,
+                event_cursor: Some(cursor),
+                failure: None,
+            })?;
+        }
+        Ok(())
+    }
     fn error(&self, error: impl std::fmt::Display) -> ErrorData {
         let reason = crate::recorder::scrub_text(&error.to_string());
         *self.failure.lock().unwrap() = Some(reason.clone());
@@ -191,6 +249,17 @@ impl ServerHandler for RecordingHttp {
             expected_digest: None,
             response: Some(response),
         })?;
+        let first = {
+            let mut attempted = self.before_attempted.lock().unwrap();
+            let first = !*attempted;
+            *attempted = true;
+            first
+        };
+        if self.observe && first {
+            self.snapshot(session, Phase::Before)
+                .await
+                .map_err(|e| self.error(e))?;
+        }
         client_safe(tools).map_err(|e| self.error(e))
     }
     async fn call_tool(
