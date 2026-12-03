@@ -536,7 +536,7 @@ class ReleaseTests(unittest.TestCase):
         from release_build import allowed_sdk_dirs, linked_sdk_root, read_runner_pin
         table = b'# Object files:\n[  0] linker synthesized\n[  1] %s/usr/lib/libSystem.tbd\n'
         pin = read_runner_pin()
-        ci = {'GITHUB_ACTIONS': 'true', 'ImageVersion': pin['runner_image_version']}
+        ci = {'GITHUB_ACTIONS': 'true', 'ImageVersion': pin['runner_image_versions'][-1]}
         xcode = 'Xcode ' + pin['xcode']
         with tempfile.TemporaryDirectory() as d:
             one, two = Path(d, 'a.map'), Path(d, 'b.map')
@@ -545,7 +545,7 @@ class ReleaseTests(unittest.TestCase):
             allowed = allowed_sdk_dirs('/X/MacOSX.sdk', pin, ci, xcode)
             self.assertEqual(linked_sdk_root([one, two], allowed), pin['sdk_dir'])
             # Negative controls: each of these must be rejected.
-            for env, version in ((dict(ci, ImageVersion='20261207.0001.1'), xcode), (ci, 'Xcode 16.5'),
+            for env, version in ((dict(ci, ImageVersion='20261207.0001.1'), xcode), (dict(ci, ImageVersion='20261123'), xcode), (ci, 'Xcode 16.5'),
                                  ({}, xcode), (dict(ci, GITHUB_ACTIONS='false'), xcode)):
                 with self.assertRaises(ValueError, msg=repr((env, version))):
                     linked_sdk_root([one, two], allowed_sdk_dirs('/X/MacOSX.sdk', pin, env, version))

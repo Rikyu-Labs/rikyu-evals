@@ -25,10 +25,13 @@ def read_runner_pin(path=None):
     for line in (path or ROOT / 'release/macos-runner-pin.txt').read_text().splitlines():
         if line and not line.startswith('#'):
             key, value = line.split('=', 1)
-            if key in values or not value:
+            if not value or (key != 'runner_image_version' and key in values):
                 raise ValueError('duplicate or empty macOS runner pin: ' + key)
-            values[key] = value
-    if set(values) != {'runner_image', 'runner_image_version', 'xcode', 'sdk_dir'}:
+            if key == 'runner_image_version':
+                values.setdefault('runner_image_versions', []).append(value)
+            else:
+                values[key] = value
+    if set(values) != {'runner_image', 'runner_image_versions', 'xcode', 'sdk_dir'}:
         raise ValueError('malformed macOS runner pin')
     return values
 
@@ -41,7 +44,9 @@ def allowed_sdk_dirs(xcrun_sdk, pin=None, environ=None, xcode_version=None):
     pin = pin or read_runner_pin()
     if xcode_version is None and environ.get('GITHUB_ACTIONS') == 'true':
         xcode_version = run(['xcodebuild', '-version']).stdout.decode().splitlines()[0]
-    if (environ.get('GITHUB_ACTIONS') == 'true' and environ.get('ImageVersion') == pin['runner_image_version']
+    if environ.get('GITHUB_ACTIONS') == 'true':
+        print(f"macOS runner identity: ImageVersion={environ.get('ImageVersion')!r} {xcode_version!r}", flush=True)
+    if (environ.get('GITHUB_ACTIONS') == 'true' and environ.get('ImageVersion') in pin['runner_image_versions']
             and xcode_version == 'Xcode ' + pin['xcode']):
         allowed.add(pin['sdk_dir'])
     return allowed
