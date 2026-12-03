@@ -22,10 +22,11 @@ def store_path():
 
 def build_inputs(root=ROOT):
     files = {root / name for name in ('Cargo.toml', 'Cargo.lock', 'scripts/build-release.sh',
-             'scripts/build-linux-in-container.sh', 'scripts/build-decoy.sh', 'release/images.lock')}
-    for directory in ('crates', 'fixtures'):
+             'scripts/build-linux-in-container.sh', 'scripts/build-decoy.sh', 'release/images.lock',
+             '.github/workflows/release-build.yml')}
+    for directory in ('crates', 'fixtures', 'release'):
         files.update(p for p in (root / directory).rglob('*') if p.is_file() or p.is_symlink())
-    files.update((root / 'release').glob('Dockerfile.*'))
+    files.update(p for p in (root / 'scripts').rglob('*') if p.suffix in {'.py', '.sh'} and '__pycache__' not in p.parts)
     return sorted(p for p in files if p.is_file() or p.is_symlink())
 
 
@@ -96,8 +97,9 @@ def check_store_path(root, common, store):
 
 
 def prepare():
-    if sys.argv[1:] != ['--rebuild']:
-        raise ValueError('usage: prepare_nc68_artifacts.sh --rebuild (no partial refresh)')
+    if sys.argv[1:] not in (['--rebuild'], ['--rebuild', '--assembled']):
+        raise ValueError('usage: prepare_nc68_artifacts.sh --rebuild [--assembled] (no partial refresh)')
+    assembled = '--assembled' in sys.argv
     store = store_path()
     common = Path(subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=ROOT,
                                  check=True, capture_output=True, text=True).stdout.strip()).resolve()
@@ -105,11 +107,19 @@ def prepare():
     shutil.rmtree(store, ignore_errors=True)
     key = generation_key()
     print('generation key before: ' + json.dumps(key, sort_keys=True), flush=True)
-    result = subprocess.run(['bash', 'scripts/build-release.sh', '--dev'], cwd=ROOT)
-    if result.returncode:
-        return result.returncode
+    if not assembled:
+        result = subprocess.run(['bash', 'scripts/build-release.sh', '--dev'], cwd=ROOT)
+        if result.returncode:
+            return result.returncode
     candidate = ROOT / 'target/release-candidate' / version()
     evidence = candidate.with_name(version() + '-evidence')
+    if assembled:
+        from release_receipt import workflow_identity
+        manifest = json.loads((evidence / 'manifest.json').read_text())
+        if (manifest.get('generation_key') != key or manifest.get('release_eligible') is not False
+                or manifest.get('build_revision') != workflow_identity()['GITHUB_SHA']
+                or set(manifest['targets']) != {'linux-x86_64', 'macos-arm64'}):
+            raise ValueError('assembled generation missing/stale; rebuild both fragments')
     result = subprocess.run([sys.executable, 'scripts/release_check.py', str(candidate), '--evidence', str(evidence), '--dev'], cwd=ROOT)
     if result.returncode:
         return result.returncode

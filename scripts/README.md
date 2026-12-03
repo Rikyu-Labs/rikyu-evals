@@ -44,8 +44,8 @@ Release builds use `build-release.sh` (clean tag required) or `build-release.sh 
 (never publishable). `release_check.py` runs every production layer; its CLI has no
 layer-skip option. `release_contract.sh <candidate-dir> <evidence-dir> [--dev]`
 also runs controls against a separately prepared dev generation, including the
-stock-Linux smoke. Image pinning and Docker commands belong to the orchestrator;
-prepare the pinned build images before running release builds. Builds and the static suite limit Cargo to
+stock-Linux smoke. Prepare and verify the pinned build images with
+`python3 scripts/image_inventory.py build` before running release builds. Builds and the static suite limit Cargo to
 four jobs.
 
 `prepare_nc68_artifacts.sh --rebuild` rebuilds the entire genuine artifact store;
@@ -76,10 +76,86 @@ inspected immutable ID and launch it with `--network none`. The image must suppo
 the supplied Linux binary's ABI. Runs already inside the prepared network-none
 container use its tracer directly.
 
-CI does not build this image: `release/Dockerfile.pilot-observer` needs a reviewed
-offline `observer-apks` build context absent from this checkout, and the
-`build-musl` pin in `release/images.lock` is a local image ID, not a pullable
-registry digest. CI uses the explicit opt-out and records it in the step summary. Fix the pin in
-`release/images.lock` and provision the reviewed APK closure and image to remove
-the opt-out and run the Docker evidence lane. Without the opt-out, a missing
-image fails instead of claiming evidence.
+CI does not build the observer: `release/Dockerfile.pilot-observer` needs a
+reviewed offline `observer-apks` build context absent from this checkout.
+`ci.yml` retains its explicit observer opt-out and step summary. The release-build
+workflow provides no observer coverage. The observer Dockerfile retains its old
+local parent ID; separately provision its parent, reviewed APK closure and image
+before removing the existing opt-out. Without that opt-out, a missing observer
+image fails.
+
+The `release-build.yml` workflow builds native `macos-arm64` on `macos-15` and
+`linux-x86_64` using Docker `linux/amd64` on `ubuntu-24.04`. Both builds use
+`--dev`, so `release_eligible=false`; this workflow cannot publish. It uses a
+read-only token, persists no checkout credentials, and has no secrets, registry
+login, tags or release step. All actions are SHA-pinned. The existing checkout/Rust pins come from `ci.yml`;
+artifact action commits were verified from upstream release pages after `gh api`
+failed to connect: [upload v4.6.2](https://github.com/actions/upload-artifact/commit/ea165f8d65b6e75b540449e92b4886f43607fa02)
+and [download v4.3.0](https://github.com/actions/download-artifact/commit/d3f86a106a0bac45b974a628896c90dbdf5c8093).
+
+Image baselines are content pins: the base registry digests in `images.lock`,
+the SHA256 of each Dockerfile, and the SHA256 of a committed reviewed inventory.
+The three `release/image-inventory-<name>.txt` files and their lock pins are
+currently marked Docker-required placeholders and deliberately fail verification.
+To generate a fresh baseline, run **`python3 scripts/image_inventory.py write`**
+from the repository root on a machine with Docker and network access. This builds
+all three images in order from their pinned bases (OpenSSL uses the newly built
+musl parent), writes all inventories and updates their Dockerfile/inventory pins
+in `images.lock`. Review and commit those four files before CI. Write mode grants
+no verified-build receipt. Do not regenerate a baseline just to make drift green.
+
+`python3 scripts/image_inventory.py build` rebuilds with `--no-cache`, compares
+recipes and inventories exactly, pulls smoke by digest, and records inspected
+local image IDs in ignored `target/release-images/verified.json`. Package drift,
+missing packages, missing checksums, mirror removal, placeholders and malformed
+pins fail. Alpine rows contain name, version and the installed database `C:`
+checksum, cross-checked against `apk info -vv`; Debian rows use `dpkg-query -W`
+identities/versions plus a SHA256 of each package's dpkg status and installed
+checksum manifest. Both include exact `rustc -vV` and `cargo -V` output. The
+inventory is a package metadata/toolchain baseline, not a digest of every
+filesystem byte or a promise of identical image IDs across builds.
+`python3 scripts/image_inventory.py extract --image sha256:<local-id>` prints
+an inventory; `python3 scripts/image_inventory.py verify --name build-musl
+--image sha256:<local-id>` checks it without changing the baseline. All existing
+image consumers resolve the verified local IDs; `docker_ready()` also extracts
+and compares current contents before executing. Missing/stale verified receipts
+remain blocked. There is no environment bypass.
+
+The default `bash scripts/build-release.sh [--dev]` still builds both targets
+locally and preserves the clean-tag requirement without `--dev`. CI uses
+`bash scripts/build-release.sh --dev --target macos-arm64` and
+`bash scripts/build-release.sh --dev --target linux-x86_64` to write
+`target/release-fragments/<target>/{candidate,evidence}`. Target modes assert native
+runner architecture; only Linux initializes Docker. Cargo dependencies are fetched
+online with `cargo fetch --locked` first. Subsequent Cargo builds remain locked
+and offline, with read-only host registry mounts and `--network none` containers.
+On Linux CI, disposable target/evidence directories use `umask 000` so UID 1000
+can write them.
+
+The macOS fragment contains the archived binaries, fresh native maps, std
+inventory and a receipt of an actual native `rikyu-evals --version` execution,
+including exact command/stdout, both binary SHA256 values, commit SHA, repository,
+run ID and attempt. Linux uses `needs: macos` to require job success and downloads
+the named artifact from the same run ID/attempt. Assembly is
+`bash scripts/build-release.sh --dev --assemble
+target/release-fragments/linux-x86_64 target/release-fragments/macos-arm64
+--macos-job-result success` within that workflow. It requires both targets, matching
+source/version/lock/crate map/generation, and retains each builder's actual
+identity and timestamps. Every Linux checker invocation (including scratch
+negative controls) binds its receipt to the independently downloaded artifact at
+the fixed macOS fragment path, current workflow identity and actual archived
+bytes; candidate JSON cannot self-authorize a new receipt. Native macOS local
+checks continue to execute the binary directly. Missing, tampered or replayed
+receipts fail the version layer.
+
+`bash scripts/prepare_nc68_artifacts.sh --rebuild --assembled` consumes that fresh
+complete CI assembly, performs a full candidate check, archives its smoke source,
+and genuinely rebuilds all three decoy kinds. It never refreshes only a digest.
+Generation hashes include release inventories and Python/shell build/check
+scripts, excluding Python bytecode. The workflow runs `release_check.py`,
+`python3 scripts/release_unit_tests.py`, **`python3 scripts/release_contract_controls.py`**
+without `--only` (all ordinary controls plus builder-path, scan-coverage,
+dynamic-glibc and static-openssl), and `python3 scripts/notices_decoy.py`.
+The controls require the intended layer red, exact restoration and green;
+`BLOCKED` is failure. Final candidate artifacts are uploaded only after every gate
+passes; failure evidence is uploaded separately.

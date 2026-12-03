@@ -63,20 +63,17 @@ def revision(repo=ROOT):
 
 
 def image(name):
-    values = {}
     try:
-        for line in (ROOT / 'release/images.lock').read_text().splitlines():
-            if line and not line.startswith('#'):
-                key, value = line.split('=', 1)
-                if key in values:
-                    raise Blocked('duplicate pinned image ' + key)
-                values[key] = value
-    except (OSError, ValueError) as error:
-        raise Blocked('image pins unavailable or malformed; prepare release/images.lock') from error
-    value = values.get(name, '')
-    if not re.fullmatch(r'(?:[^\s@]+@)?sha256:[0-9a-f]{64}', value):
-        raise Blocked('pinned image ' + name + ' unavailable; prepare release/images.lock')
-    return value
+        from image_inventory import NAMES, pins, resolved
+        values = pins()
+        if name in NAMES:
+            return resolved(name, values)
+        value = values.get(name, '')
+        if not re.fullmatch(r'(?:[^\s@]+@)?sha256:[0-9a-f]{64}', value):
+            raise ValueError('missing/malformed pin: ' + name)
+        return value
+    except (OSError, ValueError, KeyError) as error:
+        raise Blocked('image pins unavailable or malformed: ' + str(error)) from error
 
 
 def docker_ready(name):
@@ -84,8 +81,11 @@ def docker_ready(name):
     try:
         run(['docker', 'info'])
         run(['docker', 'image', 'inspect', value])
-    except (OSError, subprocess.CalledProcessError) as error:
-        raise Blocked('Docker daemon or pinned image ' + name + ' unavailable') from error
+        from image_inventory import NAMES, pins, verify
+        if name in NAMES:
+            verify(name, value, pins())
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        raise Blocked('Docker daemon or verified pinned image ' + name + ' unavailable: ' + str(error)) from error
     return value
 
 

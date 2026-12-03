@@ -1,8 +1,14 @@
-# WHY: pin release build and smoke images; absent pins must block offline builds.
-# Build the corresponding Dockerfiles from these pinned base images.
+# WHY: pinned bases plus reviewed recipe AND package/toolchain content inventories.
+# Baseline generated 2026-12-03 with python3 scripts/image_inventory.py write (review pending).
+# build mode never updates pins; mirror drift/removal and missing baselines fail closed.
+# openssl-decoy always uses the verified build-musl image as its parent.
+# The pilot observer/offline APK closure is separate and remains unprovisioned.
 build-musl-base=rust@sha256:f87aa870663e2b57ec8c69de82c7eedf7383bee987eef7612c0359635eaadb41
 smoke=debian@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
-build-musl=sha256:b38e086686f68d580f9a8a4c254ddd999d0119fb99c8b1bca9642378415a682a
 glibc-decoy-base=rust@sha256:5e2214abe154fe26e39f64488952e5c991eeed1d6d6da7cc8381ae83927f0cfc
-glibc-decoy=sha256:fbf71c8178aff4ec7d204afe66cbad593bbec872af4410d2811f0cddeef806e1
-openssl-decoy=sha256:1a6134d83519b0b4f540858f44990c857035b037e128d793b856f617e330a9d7
+build-musl-dockerfile=sha256:98764c7d1530972e9779910d40730c3ec179c73e5e347cec19a7339ffc395797
+build-musl-inventory=sha256:b7225e18d89e2bc2eafcb5a7f25a2f6817dfea6d7e14673b30ccb1c1df083dc5
+glibc-decoy-dockerfile=sha256:0831f07c0a0960fee7467cbbe025f9dc41449d159018aba23f27302ac8533aae
+glibc-decoy-inventory=sha256:cd5a17bc60bf5aa0da99e81d3dec9074990b91234d07f6d68489a94b6286de13
+openssl-decoy-dockerfile=sha256:4cbefd51a95ac9eb19d458c33a8d05c47795bbd3000ee842ee2408b832866224
+openssl-decoy-inventory=sha256:29d0e76f52f9dda42fd28b314f1ddf957948669d5151c6fcfb821ff865f74802

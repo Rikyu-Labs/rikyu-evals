@@ -23,6 +23,176 @@ from release_decoys import prove, patch_scan_checker
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_image_inventory_content_controls(self):
+        import image_inventory as inventory
+        baseline_text = ('# image-inventory-v1\nalpha\t1.0\tsha256:' + 'a' * 64 +
+                         '\n# rustc -vV\nrustc 1.96.0\nrelease: 1.96.0\n# cargo -V\ncargo 1.96.0\n')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'release').mkdir()
+            recipe = root / 'release/Dockerfile.build-musl'
+            recipe.write_text('ARG BASE\nFROM ${BASE}\n')
+            content = root / 'release/image-inventory-build-musl.txt'
+            content.write_text(baseline_text)
+            values = {'build-musl-dockerfile': 'sha256:' + sha(recipe),
+                      'build-musl-inventory': 'sha256:' + sha(content)}
+            inventory.validate_inventory(baseline_text)
+            with patch.object(inventory, 'extract', return_value=baseline_text):
+                inventory.verify('build-musl', 'sha256:' + 'b' * 64, values, root)
+            for change in (baseline_text.replace('# rustc -vV', 'extra\t1.0\tsha256:' + 'c' * 64 + '\n# rustc -vV'),
+                           baseline_text.replace('alpha\t1.0', 'alpha\t2.0'),
+                           baseline_text.replace('a' * 64, 'd' * 64)):
+                with self.subTest(change=change), patch.object(inventory, 'extract', return_value=change):
+                    with self.assertRaisesRegex(ValueError, 'inventory drift'):
+                        inventory.verify('build-musl', 'sha256:' + 'b' * 64, values, root)
+            recipe.write_text('FROM changed\n')
+            with patch.object(inventory, 'extract') as extract:
+                with self.assertRaisesRegex(ValueError, 'dockerfile content pin'):
+                    inventory.verify('build-musl', 'sha256:' + 'b' * 64, values, root)
+                extract.assert_not_called()
+            content.write_text('# TODO generate with Docker\n')
+            values['build-musl-dockerfile'] = 'sha256:' + sha(recipe)
+            values['build-musl-inventory'] = 'sha256:' + sha(content)
+            with self.assertRaisesRegex(ValueError, 'missing inventory baseline'):
+                inventory.baseline('build-musl', values, root)
+            values.pop('build-musl-inventory')
+            with self.assertRaisesRegex(ValueError, 'inventory content pin'):
+                inventory.baseline('build-musl', values, root)
+
+    def test_image_apk_inventory_requires_checksums_and_complete_info(self):
+        from image_inventory import apk_packages
+        database = 'P:alpha\nV:1.0-r1\nC:Q1YWJjYWJjYWJjYWJjYWJjYWJjYWI=\n\nP:beta\nV:2.0-r0\nC:Q1ZGVmZGVmZGVmZGVmZGVmZGVmZGU=\n'
+        info = 'alpha-1.0-r1 - Alpha package\nbeta-2.0-r0 - Beta package\n'
+        self.assertEqual(apk_packages(info, database), [('alpha', '1.0-r1', 'Q1YWJjYWJjYWJjYWJjYWJjYWJjYWI='), ('beta', '2.0-r0', 'Q1ZGVmZGVmZGVmZGVmZGVmZGVmZGU=')])
+        for changed_info, changed_db in ((info.splitlines()[0], database),
+                                         (info, database.replace('C:Q1YWJjYWJjYWJjYWJjYWJjYWJjYWI=\n', ''))):
+            with self.assertRaises(ValueError):
+                apk_packages(changed_info, changed_db)
+
+    def test_image_build_never_runs_docker_without_reviewed_baseline(self):
+        import image_inventory as inventory
+        with patch.object(inventory, 'pins', return_value={}), patch.object(Path, 'unlink'), patch.object(inventory, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'content pin'):
+                inventory.build()
+            run.assert_not_called()
+
+    def test_verified_build_issues_ids_only_after_all_inventory_checks(self):
+        import image_inventory as inventory
+        from types import SimpleNamespace
+        text = ('# image-inventory-v1\nalpha\t1.0\tsha256:' + 'a' * 64 +
+                '\n# rustc -vV\nrustc 1.96.0\n# cargo -V\ncargo 1.96.0\n')
+        values = {'build-musl-base': 'rust@sha256:' + 'a' * 64,
+                  'glibc-decoy-base': 'rust@sha256:' + 'b' * 64, 'smoke': 'debian@sha256:' + 'c' * 64}
+        for name in inventory.NAMES:
+            values.update({name + '-' + kind: 'sha256:' + 'd' * 64 for kind in ('dockerfile', 'inventory')})
+        ids = {name: 'sha256:' + str(i) * 64 for i, name in enumerate(inventory.NAMES, 1)}
+
+        def docker(command):
+            if command[:3] == ['docker', 'image', 'inspect']:
+                name = command[-1].removeprefix('rikyu-verified-')
+                return SimpleNamespace(stdout=(ids[name] + '\n').encode())
+            return SimpleNamespace(stdout=b'')
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'release').mkdir()
+            (root / 'release/images.lock').write_text('fixture pins\n')
+            verified = root / 'target/release-images/verified.json'
+            verified.parent.mkdir(parents=True)
+            with patch.object(inventory, 'ROOT', root), patch.object(inventory, 'VERIFIED', verified), \
+                    patch.object(inventory, 'pins', return_value=values), \
+                    patch.object(inventory, 'baseline', return_value=text), \
+                    patch.object(inventory, 'run', side_effect=docker), \
+                    patch.object(inventory.subprocess, 'run', return_value=SimpleNamespace(returncode=0)):
+                verified.write_text('stale receipt')
+                with patch.object(inventory, 'extract', return_value=text.replace('alpha\t1.0', 'alpha\t2.0')):
+                    with self.assertRaisesRegex(ValueError, 'inventory drift'):
+                        inventory.build()
+                self.assertFalse(verified.exists(), 'failed build retained an executable image receipt')
+                with patch.object(inventory, 'extract', return_value=text) as extract:
+                    inventory.build()
+                self.assertEqual([call.args[0] for call in extract.call_args_list], list(ids.values()))
+                receipt = json.loads(verified.read_text())
+                self.assertEqual({n: e['id'] for n, e in receipt['images'].items()}, ids)
+
+    def test_verified_image_resolution_requires_current_content_pins(self):
+        import image_inventory as inventory
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'release').mkdir()
+            lock = root / 'release/images.lock'
+            lock.write_text('fixture lock\n')
+            receipt_path = root / 'target/release-images/verified.json'
+            receipt_path.parent.mkdir(parents=True)
+            values = {'build-musl-dockerfile': 'sha256:' + 'a' * 64, 'build-musl-inventory': 'sha256:' + 'b' * 64}
+            receipt = {'pins_sha256': sha(lock), 'images': {'build-musl': {
+                'id': 'sha256:' + 'c' * 64, 'dockerfile': values['build-musl-dockerfile'],
+                'inventory': values['build-musl-inventory']}}}
+            with patch.object(inventory, 'baseline'):
+                with self.assertRaises(FileNotFoundError):
+                    inventory.resolved('build-musl', values, root)
+                write_json(receipt_path, receipt)
+                self.assertEqual(inventory.resolved('build-musl', values, root), 'sha256:' + 'c' * 64)
+                lock.write_text('changed lock\n')
+                with self.assertRaisesRegex(ValueError, 'stale pins'):
+                    inventory.resolved('build-musl', values, root)
+
+    def test_macos_receipt_missing_tampered_and_replayed(self):
+        import copy
+        import release_receipt as receipt
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            binaries = {b: root / b for b in BINS}
+            for binary, path in binaries.items():
+                path.write_text('archived ' + binary)
+            manifest = {'version': '0.1.1', 'build_revision': 'a' * 40}
+            identity = {'GITHUB_SHA': 'a' * 40, 'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '2',
+                        'GITHUB_REPOSITORY': 'owner/repo'}
+            original = {'identity': identity, **manifest, 'runner': 'macos-arm64', 'returncode': 0,
+                        'command': ['/builder/target/aarch64-apple-darwin/release/rikyu-evals', '--version'],
+                        'stdout': receipt.expected_output(manifest), 'binaries': {b: sha(p) for b, p in binaries.items()}}
+            anchor = root / 'downloaded/receipt.json'
+            anchor.parent.mkdir()
+            evidence = root / 'evidence'
+            evidence.mkdir()
+            with patch.object(receipt, 'ANCHOR', anchor), patch.object(receipt, 'workflow_identity', return_value=identity):
+                with self.assertRaises(FileNotFoundError):
+                    receipt.verified_stdout(evidence, manifest, binaries)
+                write_json(anchor, original)
+                with self.assertRaises(FileNotFoundError):
+                    receipt.verified_stdout(evidence, manifest, binaries)
+                write_json(evidence / 'macos-receipt.json', original)
+                self.assertEqual(receipt.verified_stdout(evidence, manifest, binaries), original['stdout'])
+                changed = copy.deepcopy(original)
+                changed['stdout'] = 'self-consistent tampered receipt\n'
+                write_json(evidence / 'macos-receipt.json', changed)
+                with self.assertRaisesRegex(ValueError, 'same-run artifact'):
+                    receipt.verified_stdout(evidence, manifest, binaries)
+                write_json(evidence / 'macos-receipt.json', original)
+                binaries['rikyu-evals-sandbox'].write_text('tampered archive bytes')
+                with self.assertRaisesRegex(ValueError, 'binary sha256'):
+                    receipt.verified_stdout(evidence, manifest, binaries)
+                binaries['rikyu-evals-sandbox'].write_text('archived rikyu-evals-sandbox')
+                for field in ('GITHUB_SHA', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_REPOSITORY'):
+                    replay = copy.deepcopy(original)
+                    replay['identity'][field] = 'other'
+                    # Even matching JSON in evidence AND anchor is rejected against runtime identity.
+                    write_json(anchor, replay)
+                    write_json(evidence / 'macos-receipt.json', replay)
+                    with self.assertRaisesRegex(ValueError, 'replayed'):
+                        receipt.verified_stdout(evidence, manifest, binaries)
+            for key, value in (('stdout', original['stdout'].rstrip()), ('returncode', 1),
+                               ('command', ['/builder/rikyu-evals', '--help'])):
+                changed = dict(original, **{key: value})
+                with self.assertRaises(ValueError):
+                    receipt.verify(changed, manifest, binaries, identity)
+
+    def test_generation_includes_ci_scripts_and_image_inventory(self):
+        names = {p.relative_to(ROOT).as_posix() for p in build_inputs()}
+        self.assertTrue({'scripts/release_build.py', 'scripts/release_receipt.py', 'scripts/image_inventory.py',
+                         'release/image-inventory-build-musl.txt', 'release/images.lock'} <= names)
+        self.assertFalse(any('__pycache__' in name for name in names))
+
     def test_notices_cover_runtime_targets_and_reject_decoys(self):
         from third_party_notices import ASSET, RUNTIMES, compiled_packages, render
         from release_check import notices
@@ -404,7 +574,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertIn(records[0].path, failures)
 
     def test_strings_matches_system_on_built_binary(self):
-        path = ROOT / 'target/debug/rikyu-evals'
+        path = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'debug/rikyu-evals'
         if not path.is_file():
             self.skipTest('built binary unavailable: run cargo build --workspace --locked')
         # Apple's -a scans Mach-O sections, while its raw '-' and stdin scanners
