@@ -501,6 +501,12 @@ class ReleaseTests(unittest.TestCase):
         for before, after in cases.items():
             self.assertEqual(normalise_map_input(before, env), after)
 
+    def test_sdk_symlink_and_resolved_paths_both_normalise(self):
+        env = {'sdk_root': '/X/SDKs/MacOSX.sdk', 'sdk_root_real': '/X/SDKs/MacOSX15.5.sdk'}
+        for path in ('/X/SDKs/MacOSX.sdk/usr/lib/libm.tbd', '/X/SDKs/MacOSX15.5.sdk/usr/lib/libm.tbd'):
+            self.assertEqual(normalise_map_input(path, env), '<sdk>/usr/lib/libm.tbd')
+        self.assertEqual(normalise_map_input('/Y/MacOSX15.5.sdk/usr/lib/libm.tbd', env), '/Y/MacOSX15.5.sdk/usr/lib/libm.tbd')
+
     def test_approved_rlib_cannot_hide_native_member(self):
         records = [Record('container', '/deps/libring-1234567890abcdef.rlib'),
                    Record('input', '/deps/libring-1234567890abcdef.rlib(ring.abc-cgu.0.rcgu.o)')]

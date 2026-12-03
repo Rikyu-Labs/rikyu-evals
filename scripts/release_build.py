@@ -161,6 +161,8 @@ def main():
         sysroot = run(['rustc', '--print', 'sysroot']).stdout.decode().strip()
         mac = {'rustc_vv': run(['rustc', '-vV']).stdout.decode().strip(), 'sysroot': sysroot,
                'CARGO_TARGET_DIR': env['CARGO_TARGET_DIR'], 'sdk_root': run(['xcrun', '--show-sdk-path']).stdout.decode().strip(),
+               # ld records the resolved SDK path (e.g. MacOSX15.5.sdk), not the MacOSX.sdk symlink.
+               'sdk_root_real': os.path.realpath(run(['xcrun', '--show-sdk-path']).stdout.decode().strip()),
                'builder_identity': host}
         inventory = {'rustc_vv': mac['rustc_vv'], 'sysroot': sysroot,
                      'crates': [{'name': p.name[3:].rsplit('-', 1)[0], 'sha256': sha(p)} for p in

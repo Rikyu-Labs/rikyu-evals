@@ -12,7 +12,8 @@ class Record:
 
 
 def normalise_map_input(path, environment):
-    for key, marker in [('sysroot', '<sysroot>'), ('CARGO_TARGET_DIR', '<target>'), ('sdk_root', '<sdk>')]:
+    for key, marker in [('sysroot', '<sysroot>'), ('CARGO_TARGET_DIR', '<target>'),
+                        ('sdk_root_real', '<sdk>'), ('sdk_root', '<sdk>')]:
         prefix = environment.get(key)
         if prefix:
             path = path.replace(prefix.rstrip('/'), marker)
