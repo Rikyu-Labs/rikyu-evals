@@ -524,6 +524,14 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 linked_sdk_root([one, two])
 
+    def test_user_token_exemption_is_only_the_crate_source_path(self):
+        from release_check import SOURCE_PATH_COLLISION as pattern
+        clean = 'x crates/rikyu-evals-cli/src/runner.rs y\ncrates/rikyu-evals-mcp/src/runner.rs\n'
+        self.assertEqual(pattern.sub('', clean).count('runner'), 0)
+        for leak in ('/home/runner/work/x', 'runner@host', 'src/runner.rs', 'crates/other/src/runner.rs',
+                     'crates/rikyu-evals-cli/src/runner.rs/runner'):
+            self.assertGreaterEqual(pattern.sub('', leak).count('runner'), 1, leak)
+
     def test_approved_rlib_cannot_hide_native_member(self):
         records = [Record('container', '/deps/libring-1234567890abcdef.rlib'),
                    Record('input', '/deps/libring-1234567890abcdef.rlib(ring.abc-cgu.0.rcgu.o)')]
