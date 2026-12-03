@@ -7,7 +7,7 @@ use rikyu_evals_cli::{
     operations::{Cases, Matrix, cases, models, policy, read_or},
     providers::{HttpProvider, Model, Provider},
     report::Report,
-    runner::{RunConfig, run_matrix},
+    executor::{RunConfig, run_matrix},
     s0,
 };
 use rikyu_evals_core::{load_case, load_trace, score, scorer::StateEvidence};
@@ -108,7 +108,7 @@ struct Run {
     release: bool,
     /// State evidence policy for trials (release requires reset).
     #[arg(long, value_enum, default_value = "reset")]
-    state_mode: rikyu_evals_cli::runner::StateMode,
+    state_mode: rikyu_evals_cli::executor::StateMode,
     #[arg(long, conflicts_with = "release")]
     allow_unqualified: bool,
     #[arg(long, default_value = "release.yaml")]
@@ -194,7 +194,7 @@ struct Probe {
     #[arg(long)]
     ca_file: Option<PathBuf>,
     #[arg(long, value_enum, default_value = "reset")]
-    state_mode: rikyu_evals_cli::runner::StateMode,
+    state_mode: rikyu_evals_cli::executor::StateMode,
     #[arg(long)]
     allow_write_probe: bool,
     #[arg(long, default_value = "evals/reports/probe")]

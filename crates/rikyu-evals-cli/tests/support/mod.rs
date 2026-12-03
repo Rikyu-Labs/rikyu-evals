@@ -84,7 +84,7 @@ pub mod tls;
 pub fn assert_state_mode_replay(
     row: &rikyu_evals_cli::report::Row,
     case: &Case,
-    mode: rikyu_evals_cli::runner::StateMode,
+    mode: rikyu_evals_cli::executor::StateMode,
 ) {
     use rikyu_evals_core::{load_trace, score, scorer::StateEvidence};
     use serde_json::{Value, json};
@@ -107,7 +107,7 @@ pub fn assert_state_mode_replay(
 
     // Complete reset evidence isolates the marker's effect: snapshots alone must
     // never turn observe/none into PASS. Missing markers prove legacy compatibility.
-    if mode != rikyu_evals_cli::runner::StateMode::Reset || row.variant != 0 {
+    if mode != rikyu_evals_cli::executor::StateMode::Reset || row.variant != 0 {
         return;
     }
     let temp = tempfile::tempdir().unwrap();

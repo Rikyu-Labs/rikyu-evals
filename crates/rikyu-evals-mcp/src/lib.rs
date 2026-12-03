@@ -5,7 +5,7 @@ pub mod recorder;
 pub mod recording_http;
 pub mod recording_sandbox;
 pub mod redact;
-pub mod runner;
+pub mod executor;
 pub mod sandbox;
 pub mod state;
 pub mod trust;

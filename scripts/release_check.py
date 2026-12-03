@@ -135,9 +135,6 @@ def printable_strings(path):
     return ''.join(m.decode('ascii') + '\n' for m in strings)
 
 
-SOURCE_PATH_COLLISION = re.compile(r'crates/rikyu-evals-[a-z]+/src/runner\.rs')
-
-
 def guard(ctx):
     ctx._guard_ready = True
     tokens = list(identity().items())
@@ -161,11 +158,7 @@ def guard(ctx):
                 for kind, token in tokens:
                     if not isinstance(token, str) or not token:
                         continue
-                    # A short builder user name (CI's 'runner') collides with this repository's own
-                    # crates/*/src/runner.rs panic-location strings. Remove only that exact source-path
-                    # form for user tokens; every other occurrence still counts and fails.
-                    haystack = SOURCE_PATH_COLLISION.sub('', stream) if kind.endswith('user') else stream
-                    count = haystack.count(token)
+                    count = stream.count(token)
                     print(f'guard {label}: {kind} {token!r} count {count}', flush=True)
                     if count:
                         ctx.fail('guard', label, f'{kind} {token!r} count {count}')

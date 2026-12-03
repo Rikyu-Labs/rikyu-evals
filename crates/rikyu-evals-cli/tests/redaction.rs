@@ -399,7 +399,7 @@ fn ac_12_4_nc_52_stale_evidence_forbid_precedence() {
 async fn ac_12_2_ac_12_3_real_stdio_run_persists_private_redacted_evidence() {
     use rikyu_evals_mcp::{
         adapter::StdioServer,
-        runner::{Runner, Script, ScriptCall, SpawnScope},
+        executor::{Runner, Script, ScriptCall, SpawnScope},
     };
     let d = tempfile::tempdir().unwrap();
     let c = support::case("deploy-and-promote");

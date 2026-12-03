@@ -2,7 +2,7 @@
 mod support;
 use rikyu_evals_cli::{
     report::{ClientInfo, Report},
-    runner::StateMode,
+    executor::StateMode,
 };
 use serde_json::json;
 use std::fs;

@@ -476,7 +476,7 @@ class ReleaseTests(unittest.TestCase):
                         scan_coverage(ctx)
                 self.assertTrue(any('FAIL scan-coverage:' in f for f in ctx.failures))
 
-    def test_guard_user_decoy_goes_red_while_runner_rs_path_passes(self):
+    def test_guard_user_decoy_goes_red_for_a_builder_user_leak(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             evidence = root / 'evidence'
@@ -489,15 +489,15 @@ class ReleaseTests(unittest.TestCase):
                     for binary in BINS:
                         path = ctx.path(target, binary)
                         path.parent.mkdir(exist_ok=True)
-                        path.write_bytes(b'panic at crates/rikyu-evals-cli/src/runner.rs:10\n')
+                        path.write_bytes(b'panic at crates/rikyu-evals-cli/src/executor.rs:10\n')
                 decoy = ctx.path('linux-x86_64', 'rikyu-evals-sandbox')
-                decoy.write_bytes(b'built in /home/runner/work/x and crates/rikyu-evals-cli/src/runner.rs\n')
+                decoy.write_bytes(b'built in /home/runner/work/x and crates/rikyu-evals-cli/src/executor.rs\n')
                 with patch('release_check.identity', return_value=dict.fromkeys(tokens, 'HOST_TOKEN')):
                     with contextlib.redirect_stdout(io.StringIO()):
                         guard(ctx)
                 user_failures = [f for f in ctx.failures if "user 'runner'" in f]
                 self.assertTrue(any('linux-x86_64/rikyu-evals-sandbox' in f and 'count 1' in f for f in user_failures), user_failures)
-                # Only the decoy binary fails; the clean binaries carrying runner.rs stay green.
+                # Only the decoy binary fails; the clean binaries stay green with no exemption.
                 self.assertTrue(all('linux-x86_64/rikyu-evals-sandbox' in f for f in user_failures), user_failures)
 
     def test_relabelled_manifest_cannot_make_dirty_revision_release_eligible(self):

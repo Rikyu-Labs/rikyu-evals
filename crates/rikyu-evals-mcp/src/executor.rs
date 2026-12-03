@@ -69,7 +69,7 @@ impl Runner {
     }
     async fn connect(&mut self) -> Result<()> {
         if self.stopped {
-            return Err("runner stopped after state adapter failure".into());
+            return Err("executor stopped after state adapter failure".into());
         }
         if self.session.is_none() {
             self.session = Some(

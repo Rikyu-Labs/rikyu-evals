@@ -7,7 +7,7 @@ use rikyu_evals_cli::{
     driver::{HeadlessConfig, run_headless},
     providers::{Message, Model, Provider, ToolCall, Turn, Usage},
     report::Report,
-    runner::{RunConfig, run_matrix},
+    executor::{RunConfig, run_matrix},
     s0::{self, Evidence, Input, Metadata},
 };
 use rikyu_evals_core::{load_trace, trace::RecordKind};

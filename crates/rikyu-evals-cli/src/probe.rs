@@ -4,7 +4,7 @@ use crate::{
     budget::Plan,
     providers::Usage,
     report::{Report, Row},
-    runner::StateMode,
+    executor::StateMode,
 };
 use rikyu_evals_core::{
     Case, Ontology, Op, Step, normalize_result,

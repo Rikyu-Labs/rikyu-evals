@@ -79,8 +79,8 @@ pub struct Qualification {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Report {
     /// Omission in legacy reports means reset; preserve their exact default bytes.
-    #[serde(default, skip_serializing_if = "crate::runner::StateMode::is_reset")]
-    pub state_mode: crate::runner::StateMode,
+    #[serde(default, skip_serializing_if = "crate::executor::StateMode::is_reset")]
+    pub state_mode: crate::executor::StateMode,
     #[serde(default)]
     pub trust: rikyu_evals_mcp::trust::TrustRecord,
     #[serde(default)]
@@ -116,7 +116,7 @@ impl Report {
             tokens_missing: "n/a".into(),
         }
     }
-    pub fn set_state_mode(&mut self, mode: crate::runner::StateMode) {
+    pub fn set_state_mode(&mut self, mode: crate::executor::StateMode) {
         self.state_mode = mode;
         self.schema_version = if self.rows.iter().any(|r| r.principal.is_some()) {
             "1.2"
