@@ -507,6 +507,23 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(normalise_map_input(path, env), '<sdk>/usr/lib/libm.tbd')
         self.assertEqual(normalise_map_input('/Y/MacOSX15.5.sdk/usr/lib/libm.tbd', env), '/Y/MacOSX15.5.sdk/usr/lib/libm.tbd')
 
+    def test_linked_sdk_root_comes_from_the_maps(self):
+        import tempfile
+        from release_build import linked_sdk_root
+        with tempfile.TemporaryDirectory() as d:
+            one, two = Path(d, 'a.map'), Path(d, 'b.map')
+            one.write_bytes(b'# Object files:\n[  0] linker synthesized\n[  1] /X/SDKs/MacOSX15.5.sdk/usr/lib/libSystem.tbd\n')
+            two.write_bytes(b'# Object files:\n[  1] /X/SDKs/MacOSX15.5.sdk/usr/lib/libSystem.tbd\n')
+            self.assertEqual(linked_sdk_root([one, two]), '/X/SDKs/MacOSX15.5.sdk')
+            two.write_bytes(b'# Object files:\n[  1] /Y/SDKs/Other.sdk/usr/lib/libSystem.tbd\n')
+            with self.assertRaises(ValueError):
+                linked_sdk_root([one, two])
+            two.write_bytes(b'# Object files:\n')
+            self.assertEqual(linked_sdk_root([one, two]), '/X/SDKs/MacOSX15.5.sdk')
+            one.write_bytes(b'')
+            with self.assertRaises(ValueError):
+                linked_sdk_root([one, two])
+
     def test_approved_rlib_cannot_hide_native_member(self):
         records = [Record('container', '/deps/libring-1234567890abcdef.rlib'),
                    Record('input', '/deps/libring-1234567890abcdef.rlib(ring.abc-cgu.0.rcgu.o)')]

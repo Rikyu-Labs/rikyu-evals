@@ -20,6 +20,17 @@ from release_common import (ROOT, TARGETS, BINS, Blocked, anonymise_member, arch
 from native_map import parse_map
 
 
+def linked_sdk_root(maps):
+    """The one SDK directory every linker map names for libSystem.tbd; anything else is an error."""
+    import re
+    found = set()
+    for path in maps:
+        found |= set(re.findall(rb'\n\[ *\d+\] (/[^\n]*?\.sdk)/usr/lib/libSystem\.tbd\n', path.read_bytes()))
+    if len(found) != 1:
+        raise ValueError('linker maps do not name exactly one SDK directory: ' + repr(sorted(found)))
+    return os.fsdecode(found.pop())
+
+
 def logged(command, path, env=None):
     print(shlex.join(list(map(str, command))), flush=True)
     with path.open('wb') as log:
@@ -161,8 +172,9 @@ def main():
         sysroot = run(['rustc', '--print', 'sysroot']).stdout.decode().strip()
         mac = {'rustc_vv': run(['rustc', '-vV']).stdout.decode().strip(), 'sysroot': sysroot,
                'CARGO_TARGET_DIR': env['CARGO_TARGET_DIR'], 'sdk_root': run(['xcrun', '--show-sdk-path']).stdout.decode().strip(),
-               # ld records the resolved SDK path (e.g. MacOSX15.5.sdk), not the MacOSX.sdk symlink.
-               'sdk_root_real': os.path.realpath(run(['xcrun', '--show-sdk-path']).stdout.decode().strip()),
+               # ld records the SDK directory it actually linked (e.g. MacOSX15.5.sdk), which can differ from
+               # xcrun's MacOSX.sdk; bind it to the genuine maps rather than trusting either name.
+               'sdk_root_real': linked_sdk_root([staging / f'{triple}.{binary}.map' for binary in BINS]),
                'builder_identity': host}
         inventory = {'rustc_vv': mac['rustc_vv'], 'sysroot': sysroot,
                      'crates': [{'name': p.name[3:].rsplit('-', 1)[0], 'sha256': sha(p)} for p in
