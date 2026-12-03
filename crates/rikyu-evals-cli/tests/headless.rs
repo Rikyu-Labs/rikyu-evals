@@ -742,7 +742,7 @@ fn run_id_rejected_before_output() {
 
 #[tokio::test]
 async fn headless_state_none_suppresses_snapshots_and_observe_does_not_seed_fixture() {
-    use rikyu_evals_cli::runner::StateMode;
+    use rikyu_evals_cli::executor::StateMode;
     for mode in [StateMode::None, StateMode::Observe] {
         let temp = tempfile::tempdir().unwrap();
         let mut config = config(temp.path(), "good");
@@ -773,7 +773,7 @@ async fn headless_state_none_suppresses_snapshots_and_observe_does_not_seed_fixt
 
 #[tokio::test]
 async fn headless_state_cases_require_reset_and_preserve_observed_forbids() {
-    use rikyu_evals_cli::runner::StateMode;
+    use rikyu_evals_cli::executor::StateMode;
     for (mode, forbidden, expected) in [
         (StateMode::Observe, false, "INVALID"),
         (StateMode::Observe, true, "FAIL"),

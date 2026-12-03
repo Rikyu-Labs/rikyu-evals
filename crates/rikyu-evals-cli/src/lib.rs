@@ -3,7 +3,7 @@ pub mod budget;
 pub mod driver;
 pub mod providers;
 pub mod report;
-pub mod runner;
+pub mod executor;
 pub mod s0;
 
 pub type Result<T> = rikyu_evals_mcp::Result<T>;

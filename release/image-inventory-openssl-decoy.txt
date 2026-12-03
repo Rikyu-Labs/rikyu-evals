@@ -1,0 +1,56 @@
+# image-inventory-v1
+alpine-baselayout	3.7.2-r1	Q18Pz9wvTaBYr2RzvEXE6rYpFiJbI=
+alpine-baselayout-data	3.7.2-r1	Q1xvm97RfYRLbxsLtXZtLDXA1chQg=
+alpine-keys	2.6-r0	Q12Na4DlPAWad+SRXaeLqWTz/+okA=
+alpine-release	3.24.1-r0	Q1vGkSolzcdzPgA17VCezqpAJpRuM=
+apk-tools	3.0.6-r0	Q1BDMzWJeYofUuCa5j8CbGyPpnbTQ=
+binutils	2.45.1-r1	Q1PoE7y6LhxU+kQVBIyMWyKRmhhjE=
+brotli-libs	1.2.1-r0	Q19ILQ4/bsNv1JEDWEcsa0i+Y4hYQ=
+busybox	1.37.0-r31	Q1tUBevAL33YvpW2JlxUskPVRWq48=
+busybox-binsh	1.37.0-r31	Q1XL0UrMbxgExbrGx33CxJLwELD8c=
+c-ares	1.34.9-r0	Q17RXrqEwqOyT57+GUGh3XDItYJdI=
+ca-certificates	20260611-r0	Q1jyoEq+tUszHilwoKDf+3vWvd5Wc=
+ca-certificates-bundle	20260611-r0	Q1yVNKA3UL3640HxCWkBYJD8Ef670=
+gcc	15.2.0-r5	Q1ReMw7n/rV2Z/hbIV2XSCr/AxfQ0=
+git	2.54.1-r0	Q1kcdg5/ZoR9rRdtZ9yJIIOiAhUIo=
+git-init-template	2.54.1-r0	Q17fsJiWphzzxg4ptB0IBPvs2vLUo=
+gmp	6.3.0-r4	Q1ubqhYMW2Z+LZyyQCCZknhvXStOk=
+isl26	0.26-r2	Q1h2aiavL175vZ/r5IDg4dnzU3m4c=
+jansson	2.15.0-r0	Q1stvtY3e3CwJPyWQOnjlB9nQqEvU=
+libapk	3.0.6-r0	Q1UjqPWBBFifdPdD1QHIG/ZRcVU3g=
+libatomic	15.2.0-r5	Q1CYp9vyHwoo/+1nsRF1KjCO0RLLM=
+libcrypto3	3.5.10-r0	Q12DIotz1BRwXHvzuX/0smESEbadw=
+libcurl	8.23.0-r0	Q1etqr/7fR+stc096aUitDvGM3O9Q=
+libexpat	2.11.0-r0	Q1SIkwd1A0L0JkLzL6ZhtEEzKhlGg=
+libgcc	15.2.0-r5	Q1N5wVbFPgzBQOh8ecCj3SK27lFVI=
+libgcc-static	15.2.0-r5	Q1LSywFilrZ7CEu/f6MfIEV5TB+sY=
+libgomp	15.2.0-r5	Q1pQKGM0/KCNQbVAnY4xg2u5d+RbI=
+libidn2	2.3.8-r0	Q1WADRTOieFhSPTMwt90I1znrt+AA=
+libpsl	0.21.5-r3	Q1pVHd1dbLORPhofR7AvIa4Gi16Qo=
+libssl3	3.5.10-r0	Q1IFFMjb8Nw35w9C5uz7N2tpnl970=
+libstdc++	15.2.0-r5	Q1X3oq12RhKLoCzA1vuUZytoRWSNU=
+libunistring	1.4.2-r0	Q19QnIAdBw+OqfdADVCTyIj/H+4C4=
+mpc1	1.3.1-r1	Q1zoHFOiiws36XfRdKmvFr3Q6g86U=
+mpfr4	4.2.2-r0	Q1WQj5oBtPWCI27xE1p9BXYXu0KnI=
+musl	1.2.6-r2	Q1D35YJ+ThpzYxvtont4QxqLokDgU=
+musl-dev	1.2.6-r2	Q1GLxvowsPniwgZS2WwkMNuxSTj0M=
+musl-utils	1.2.6-r2	Q1da2jxI1j7F2HxC/fk0o/3REpjcU=
+nghttp2-libs	1.70.0-r0	Q1Y70xm5rxw9PHMMlrBKiJlkaW82c=
+openssl-dev	3.5.10-r0	Q133XUouGnugBLVr9bKxNxnAfilcY=
+openssl-libs-static	3.5.10-r0	Q1QfHfdwA95rhz9emE8VOKx785Mh8=
+pcre2	10.49-r0	Q17JkrALr3G7od2eIXlhP5IzrzXI0=
+pkgconf	2.5.1-r0	Q1B0VN8FiPJzB3eATqTdiQ3m4d/d4=
+scanelf	1.3.9-r1	Q1AT+QPQuiGWc6673QT3S7XtgrAfA=
+ssl_client	1.37.0-r31	Q1wiD0pRJaMTr3M+mN75QTK7Hp1A0=
+zlib	1.3.2-r0	Q13Uw9ECrK7ypxoUlZUdVfq8hoBhM=
+zstd-libs	1.5.7-r2	Q1lWnOOpfEEJ6OU93enz4b0nJhNUA=
+# rustc -vV
+rustc 1.96.0 (ac68faa20 2026-05-25)
+binary: rustc
+commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96
+commit-date: 2026-05-25
+host: x86_64-unknown-linux-musl
+release: 1.96.0
+LLVM version: 22.1.2
+# cargo -V
+cargo 1.96.0 (30a34c682 2026-05-25)

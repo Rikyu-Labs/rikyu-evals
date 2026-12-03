@@ -7,7 +7,7 @@ use rikyu_evals_core::{
 use rikyu_evals_mcp::{
     adapter::{Session, StdioServer},
     recorder::{Recorder, digest},
-    runner::{ClientAttempt, Runner, Script, ScriptCall, SpawnScope},
+    executor::{ClientAttempt, Runner, Script, ScriptCall, SpawnScope},
     sandbox::{fixture, tools},
     state::{NoState, StateAdapter},
 };
@@ -554,7 +554,7 @@ async fn ac_04_4_reset_failure_settle_timeout_invalid_and_stop() {
                 .await
                 .unwrap_err()
                 .to_string()
-                .contains("runner stopped")
+                .contains("executor stopped")
         );
         runner.close().await.unwrap();
     }

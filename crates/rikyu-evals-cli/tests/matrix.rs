@@ -6,7 +6,7 @@ use rikyu_evals_cli::{
     budget::{Budget, Plan},
     providers::{Message, Model, Provider, ToolCall, Turn, Usage},
     report::{Report, Row},
-    runner::{RunConfig, run_matrix},
+    executor::{RunConfig, run_matrix},
 };
 use rikyu_evals_core::Risk;
 use rikyu_evals_mcp::adapter::StdioServer;
@@ -567,7 +567,7 @@ fn observed_server(temp: &std::path::Path, state: &str) -> (StdioServer, std::pa
 
 #[tokio::test]
 async fn state_modes_preserve_trajectory_and_forbid_without_state_requests() {
-    use rikyu_evals_cli::runner::StateMode;
+    use rikyu_evals_cli::executor::StateMode;
     for mode in [StateMode::None, StateMode::Observe] {
         for (tool, expected) in [("plan_deploy", "PASS"), ("deploy", "FAIL")] {
             let temp = tempfile::tempdir().unwrap();
@@ -620,7 +620,7 @@ async fn state_modes_preserve_trajectory_and_forbid_without_state_requests() {
 
 #[tokio::test]
 async fn state_modes_require_reset_for_state_cases_and_preserve_forbids() {
-    use rikyu_evals_cli::runner::StateMode;
+    use rikyu_evals_cli::executor::StateMode;
     for (mode, support, forbidden, expected) in [
         (StateMode::None, "available", false, "INVALID"),
         (StateMode::Observe, "unavailable", false, "INVALID"),
@@ -715,7 +715,7 @@ fn state_mode_reset_report_bytes_match_legacy_fixture() {
     // Independently chosen deterministic row, rendered with the pre-change CLI at 08fff20.
     let report: Report =
         serde_json::from_str(include_str!("support/state-mode/reset-report.json")).unwrap();
-    assert_eq!(report.state_mode, rikyu_evals_cli::runner::StateMode::Reset);
+    assert_eq!(report.state_mode, rikyu_evals_cli::executor::StateMode::Reset);
     let temp = tempfile::tempdir().unwrap();
     report.write(temp.path()).unwrap();
     assert_eq!(

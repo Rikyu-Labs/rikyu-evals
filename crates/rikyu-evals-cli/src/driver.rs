@@ -38,7 +38,7 @@ impl ClientIsolation {
 
 pub struct HeadlessConfig {
     pub principal: Option<String>,
-    pub state_mode: crate::runner::StateMode,
+    pub state_mode: crate::executor::StateMode,
     pub client_isolation: ClientIsolation,
     pub binary: PathBuf,
     pub sandbox: PathBuf,
@@ -132,7 +132,7 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                             server.clone(),
                             recorder.clone(),
                             trial.clone(),
-                            config.state_mode == crate::runner::StateMode::Observe,
+                            config.state_mode == crate::executor::StateMode::Observe,
                             case.forbid.iter().any(|f| f.r#match.event.is_some()),
                         )
                         .await?,
@@ -311,7 +311,7 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                 if let Some(home) = isolated {
                     home.close()?;
                 }
-                let state = if config.state_mode == crate::runner::StateMode::None {
+                let state = if config.state_mode == crate::executor::StateMode::None {
                     StateEvidence::default()
                 } else {
                     StateEvidence::from_trace(&trace, &trial)
@@ -324,7 +324,7 @@ pub async fn run_headless(cases: &[Case], config: &HeadlessConfig) -> Result<Rep
                     assessment.reasons.push(reason.clone());
                 }
                 let mut assessment_json = serde_json::to_value(&assessment)?;
-                crate::runner::record_state_availability(
+                crate::executor::record_state_availability(
                     &mut assessment_json,
                     config.state_mode,
                     &state,

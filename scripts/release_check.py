@@ -187,7 +187,11 @@ def expected_version(ctx):
 
 def version(ctx):
     try:
-        raw = run([ctx.path('macos-arm64', 'rikyu-evals'), '--version']).stdout.decode()
+        if sys.platform == 'darwin':
+            raw = run([ctx.path('macos-arm64', 'rikyu-evals'), '--version']).stdout.decode()
+        else:
+            from release_receipt import verified_stdout
+            raw = verified_stdout(ctx.evidence, ctx.manifest, {b: ctx.path('macos-arm64', b) for b in BINS})
         output = raw.removesuffix('\n')
         ctx.embedded['macos-arm64'] = output
         if raw != expected_version(ctx) + '\n' or ctx.manifest['build_revision'] == 'unidentified':
