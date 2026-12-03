@@ -96,6 +96,8 @@ jobs:
         run: |
           mkdir -p target
           chmod 777 target
+          # the read-only registry mount must be readable by the container UID
+          chmod -R a+rX "$CARGO_HOME/registry"
       - name: Build Linux development fragment offline
         run: |
           umask 000 # disposable evidence/staging must also be writable by container UID 1000
