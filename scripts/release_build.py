@@ -20,15 +20,49 @@ from release_common import (ROOT, TARGETS, BINS, Blocked, anonymise_member, arch
 from native_map import parse_map
 
 
-def linked_sdk_root(maps):
-    """The one SDK directory every linker map names for libSystem.tbd; anything else is an error."""
+def read_runner_pin(path=None):
+    values = {}
+    for line in (path or ROOT / 'release/macos-runner-pin.txt').read_text().splitlines():
+        if line and not line.startswith('#'):
+            key, value = line.split('=', 1)
+            if key in values or not value:
+                raise ValueError('duplicate or empty macOS runner pin: ' + key)
+            values[key] = value
+    if set(values) != {'runner_image', 'runner_image_version', 'xcode', 'sdk_dir'}:
+        raise ValueError('malformed macOS runner pin')
+    return values
+
+
+def allowed_sdk_dirs(xcrun_sdk, pin=None, environ=None, xcode_version=None):
+    """Exact SDK directories the linked path may equal: this machine's own xcrun answer, plus the pinned
+    SDK directory only when running on exactly the pinned runner image and Xcode version."""
+    environ = os.environ if environ is None else environ
+    allowed = {xcrun_sdk, os.path.realpath(xcrun_sdk)}
+    pin = pin or read_runner_pin()
+    if xcode_version is None and environ.get('GITHUB_ACTIONS') == 'true':
+        xcode_version = run(['xcodebuild', '-version']).stdout.decode().splitlines()[0]
+    if (environ.get('GITHUB_ACTIONS') == 'true' and environ.get('ImageVersion') == pin['runner_image_version']
+            and xcode_version == 'Xcode ' + pin['xcode']):
+        allowed.add(pin['sdk_dir'])
+    return allowed
+
+
+def linked_sdk_root(maps, allowed):
+    """The SDK directory each linker map names for libSystem.tbd. Every map must name exactly one, all maps
+    must agree, and it must be one of the exactly allowed directories; anything else is an error."""
     import re
-    found = set()
+    roots = set()
     for path in maps:
-        found |= set(re.findall(rb'\n\[ *\d+\] (/[^\n]*?\.sdk)/usr/lib/libSystem\.tbd\n', path.read_bytes()))
-    if len(found) != 1:
-        raise ValueError('linker maps do not name exactly one SDK directory: ' + repr(sorted(found)))
-    return os.fsdecode(found.pop())
+        found = set(re.findall(rb'\n\[ *\d+\] (/[^\n]*?\.sdk)/usr/lib/libSystem\.tbd\n', path.read_bytes()))
+        if len(found) != 1:
+            raise ValueError(f'{path.name} does not name exactly one SDK directory: ' + repr(sorted(found)))
+        roots |= {os.fsdecode(found.pop())}
+    if len(roots) != 1:
+        raise ValueError('linker maps disagree on the SDK directory: ' + repr(sorted(roots)))
+    root = roots.pop()
+    if root not in allowed:
+        raise ValueError('linked SDK directory is not an approved SDK: ' + root)
+    return root
 
 
 def logged(command, path, env=None):
@@ -174,7 +208,8 @@ def main():
                'CARGO_TARGET_DIR': env['CARGO_TARGET_DIR'], 'sdk_root': run(['xcrun', '--show-sdk-path']).stdout.decode().strip(),
                # ld records the SDK directory it actually linked (e.g. MacOSX15.5.sdk), which can differ from
                # xcrun's MacOSX.sdk; bind it to the genuine maps rather than trusting either name.
-               'sdk_root_real': linked_sdk_root([staging / f'{triple}.{binary}.map' for binary in BINS]),
+               'sdk_root_real': linked_sdk_root([staging / f'{triple}.{binary}.map' for binary in BINS],
+                                                allowed_sdk_dirs(run(['xcrun', '--show-sdk-path']).stdout.decode().strip())),
                'builder_identity': host}
         inventory = {'rustc_vv': mac['rustc_vv'], 'sysroot': sysroot,
                      'crates': [{'name': p.name[3:].rsplit('-', 1)[0], 'sha256': sha(p)} for p in

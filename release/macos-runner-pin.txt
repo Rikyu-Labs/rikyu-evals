@@ -1,0 +1,9 @@
+# WHY: exact macOS CI runner/SDK identity under which the linked SDK directory is accepted.
+# The macOS native-map baseline approves SDK stubs relative to <sdk>; this file approves WHICH
+# SDK directory may stand for <sdk> on GitHub Actions. Exact values only: a rotated runner image,
+# a different Xcode or a different SDK directory fails closed until a reviewer refreshes this pin.
+# Observed on run 47061929863 (2026-12-03); review pending.
+runner_image=macos-15-arm64
+runner_image_version=20261130.0572.1
+xcode=16.4
+sdk_dir=/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.5.sdk

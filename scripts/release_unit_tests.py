@@ -476,6 +476,30 @@ class ReleaseTests(unittest.TestCase):
                         scan_coverage(ctx)
                 self.assertTrue(any('FAIL scan-coverage:' in f for f in ctx.failures))
 
+    def test_guard_user_decoy_goes_red_while_runner_rs_path_passes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            evidence = root / 'evidence'
+            evidence.mkdir()
+            tokens = dict(repo_root='/BUILDER/repo', CARGO_HOME='/BUILDER/cargo', HOME='/BUILDER/home', user='runner')
+            write_json(evidence / 'manifest.json', {'version': '0.1.1', 'source_repo': str(ROOT),
+                       'targets': {t: {'builder_identity': tokens} for t in TARGETS}})
+            with Context(root / 'candidate', evidence, dev=True) as ctx:
+                for target in TARGETS:
+                    for binary in BINS:
+                        path = ctx.path(target, binary)
+                        path.parent.mkdir(exist_ok=True)
+                        path.write_bytes(b'panic at crates/rikyu-evals-cli/src/runner.rs:10\n')
+                decoy = ctx.path('linux-x86_64', 'rikyu-evals-sandbox')
+                decoy.write_bytes(b'built in /home/runner/work/x and crates/rikyu-evals-cli/src/runner.rs\n')
+                with patch('release_check.identity', return_value=dict.fromkeys(tokens, 'HOST_TOKEN')):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        guard(ctx)
+                user_failures = [f for f in ctx.failures if "user 'runner'" in f]
+                self.assertTrue(any('linux-x86_64/rikyu-evals-sandbox' in f and 'count 1' in f for f in user_failures), user_failures)
+                # Only the decoy binary fails; the clean binaries carrying runner.rs stay green.
+                self.assertTrue(all('linux-x86_64/rikyu-evals-sandbox' in f for f in user_failures), user_failures)
+
     def test_relabelled_manifest_cannot_make_dirty_revision_release_eligible(self):
         from types import SimpleNamespace
         errors = []
@@ -507,30 +531,39 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(normalise_map_input(path, env), '<sdk>/usr/lib/libm.tbd')
         self.assertEqual(normalise_map_input('/Y/MacOSX15.5.sdk/usr/lib/libm.tbd', env), '/Y/MacOSX15.5.sdk/usr/lib/libm.tbd')
 
-    def test_linked_sdk_root_comes_from_the_maps(self):
+    def test_linked_sdk_root_must_be_exactly_approved(self):
         import tempfile
-        from release_build import linked_sdk_root
+        from release_build import allowed_sdk_dirs, linked_sdk_root, read_runner_pin
+        table = b'# Object files:\n[  0] linker synthesized\n[  1] %s/usr/lib/libSystem.tbd\n'
+        pin = read_runner_pin()
+        ci = {'GITHUB_ACTIONS': 'true', 'ImageVersion': pin['runner_image_version']}
+        xcode = 'Xcode ' + pin['xcode']
         with tempfile.TemporaryDirectory() as d:
             one, two = Path(d, 'a.map'), Path(d, 'b.map')
-            one.write_bytes(b'# Object files:\n[  0] linker synthesized\n[  1] /X/SDKs/MacOSX15.5.sdk/usr/lib/libSystem.tbd\n')
-            two.write_bytes(b'# Object files:\n[  1] /X/SDKs/MacOSX15.5.sdk/usr/lib/libSystem.tbd\n')
-            self.assertEqual(linked_sdk_root([one, two]), '/X/SDKs/MacOSX15.5.sdk')
-            two.write_bytes(b'# Object files:\n[  1] /Y/SDKs/Other.sdk/usr/lib/libSystem.tbd\n')
-            with self.assertRaises(ValueError):
-                linked_sdk_root([one, two])
+            for path in (one, two):
+                path.write_bytes(table % pin['sdk_dir'].encode())
+            allowed = allowed_sdk_dirs('/X/MacOSX.sdk', pin, ci, xcode)
+            self.assertEqual(linked_sdk_root([one, two], allowed), pin['sdk_dir'])
+            # Negative controls: each of these must be rejected.
+            for env, version in ((dict(ci, ImageVersion='20261207.0001.1'), xcode), (ci, 'Xcode 16.5'),
+                                 ({}, xcode), (dict(ci, GITHUB_ACTIONS='false'), xcode)):
+                with self.assertRaises(ValueError, msg=repr((env, version))):
+                    linked_sdk_root([one, two], allowed_sdk_dirs('/X/MacOSX.sdk', pin, env, version))
+            planted = b'/tmp/planted.sdk'
+            two.write_bytes(table % planted)
+            with self.assertRaises(ValueError):      # maps disagree
+                linked_sdk_root([one, two], allowed)
+            one.write_bytes(table % planted)
+            with self.assertRaises(ValueError):      # agreed but not approved
+                linked_sdk_root([one, two], allowed)
+            one.write_bytes(table % pin['sdk_dir'].encode())
             two.write_bytes(b'# Object files:\n')
-            self.assertEqual(linked_sdk_root([one, two]), '/X/SDKs/MacOSX15.5.sdk')
-            one.write_bytes(b'')
-            with self.assertRaises(ValueError):
-                linked_sdk_root([one, two])
-
-    def test_user_token_exemption_is_only_the_crate_source_path(self):
-        from release_check import SOURCE_PATH_COLLISION as pattern
-        clean = 'x crates/rikyu-evals-cli/src/runner.rs y\ncrates/rikyu-evals-mcp/src/runner.rs\n'
-        self.assertEqual(pattern.sub('', clean).count('runner'), 0)
-        for leak in ('/home/runner/work/x', 'runner@host', 'src/runner.rs', 'crates/other/src/runner.rs',
-                     'crates/rikyu-evals-cli/src/runner.rs/runner'):
-            self.assertGreaterEqual(pattern.sub('', leak).count('runner'), 1, leak)
+            with self.assertRaises(ValueError):      # a map that omits libSystem.tbd
+                linked_sdk_root([one, two], allowed)
+            # This machine's own xcrun answer stays accepted without any pin.
+            for path in (one, two):
+                path.write_bytes(table % b'/X/MacOSX.sdk')
+            self.assertEqual(linked_sdk_root([one, two], allowed_sdk_dirs('/X/MacOSX.sdk', pin, {}, '')), '/X/MacOSX.sdk')
 
     def test_approved_rlib_cannot_hide_native_member(self):
         records = [Record('container', '/deps/libring-1234567890abcdef.rlib'),
