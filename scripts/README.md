@@ -95,8 +95,8 @@ and [download v4.3.0](https://github.com/actions/download-artifact/commit/d3f86a
 
 Image baselines are content pins: the base registry digests in `images.lock`,
 the SHA256 of each Dockerfile, and the SHA256 of a committed reviewed inventory.
-The three `release/image-inventory-<name>.txt` files and their lock pins are
-currently marked Docker-required placeholders and deliberately fail verification.
+The three `release/image-inventory-<name>.txt` files hold the reviewed baseline
+that built v0.1.3; a missing or edited inventory fails verification.
 To generate a fresh baseline, run **`python3 scripts/image_inventory.py write`**
 from the repository root on a machine with Docker and network access. This builds
 all three images in order from their pinned bases (OpenSSL uses the newly built
