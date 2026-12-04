@@ -46,6 +46,8 @@ Each cell of the result is PASS, FAIL or INVALID for one case on one model or cl
   <img alt="Results table: twelve intent variants, API and client arms, all 5/5 PASS and in agreement" src="docs/assets/landing-results-light.png" width="860">
 </picture>
 
+This image predates the public source export. The build ids in it (53cf808, e8eacc7) are pre-export commits that are not in this repository's history. The public v0.1.3 tag is 4b308d6.
+
 ## Optional role permissions
 
 For servers that enforce role permissions, use a separate principal manifest and
