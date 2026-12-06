@@ -118,6 +118,7 @@ if [ -n "$TOOLKIT_EXE" ] && [ -x "$TOOLKIT_EXE" ]; then
   rikyu-evals --help
 else
   echo "no usable published binary for $TARGET: $ARCHIVE or $NOTICES is missing, SHA256SUMS has no single line for either asset, a checksum failed or no sha256sum/shasum was found, the archive is not gzip or could not be listed or is not exactly the two regular 0755 binaries under $TOP, the notices could not be retained, or $STAGE already exists (use a new empty directory); build from source (see below)" >&2
+  false
 fi
 ```
 

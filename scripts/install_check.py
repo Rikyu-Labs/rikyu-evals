@@ -88,7 +88,7 @@ def validate_install_block(root, *, exercise=False):
                 retained = work / (top + '-unpacked') / top / notices.name
                 if result.returncode or not executed or retained.read_bytes() != notices.read_bytes():
                     raise ValueError('AC-15.3(a): healthy notices installer failed: ' + result.stdout + result.stderr)
-            elif executed or 'no usable published binary' not in result.stderr:
+            elif executed or result.returncode == 0 or 'no usable published binary' not in result.stderr:
                 raise ValueError('AC-15.3(a): installer failed to refuse ' + case + ': ' + result.stdout + result.stderr)
     print(f'installer: {len(cases)} offline controls passed; missing/tampered notices refused', flush=True)
 
