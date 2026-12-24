@@ -301,6 +301,11 @@ fn denial_markers_are_closed_validated_and_optional() {
         "[{message_regex: denied, data_shape: {reason: ''}}]",
         "[{message_regex: denied, data_shape: {reason: 42}}]",
         "[{message_regex: denied, data_shape: []}]",
+        "[{message_regex: denied, structured_content_shape: {status: '['}}]",
+        "[{message_regex: denied, structured_content_shape: {status: ''}}]",
+        "[{message_regex: denied, structured_content_shape: {status: 403}}]",
+        "[{message_regex: denied, structured_content_shape: []}]",
+        "[{message_regex: denied, structured_content_shape: {status: '401', status: '403'}}]",
         "[{}]",
         "[{message_regex: '['}]",
         "[{message_regex: ''}]",
@@ -320,6 +325,13 @@ fn denial_markers_are_closed_validated_and_optional() {
     assert!(!marker.matches_code(-32002));
     assert!(marker.matches_message("permission denied"));
     assert!(!marker.matches_message("permission denied: invalid token"));
+    assert!(
+        !serde_json::to_value(marker)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("structured_content_shape")
+    );
     assert!(manifest.denial_markers[1].matches_message("forbidden"));
     assert!(
         Principals::load("schema_version: '1.0'\nprincipals: []")
@@ -330,7 +342,7 @@ fn denial_markers_are_closed_validated_and_optional() {
 }
 
 #[test]
-fn lint_warns_about_unanchored_and_wildcard_denial_messages_without_credentials() {
+fn lint_warns_about_unanchored_and_wildcard_denial_patterns_without_credentials() {
     let temp = tempfile::tempdir().unwrap();
     let manifest = temp.path().join("principals.yaml");
     fs::write(
@@ -345,6 +357,11 @@ denial_markers:
   - message_regex: 'permission denied$'
   - message_regex: '(?i)^permission denied$'
   - message_regex: '\Apermission denied\z'
+    structured_content_shape:
+      status: '403'
+      message_local: '^role .*$'
+      code: '\A-32001\z'
+      reason: '(?i)^insufficient scope$'
 credential_markers:
   - message_regex: '.*expired.*'
 "#,
@@ -362,10 +379,18 @@ credential_markers:
         String::from_utf8_lossy(&output.stderr)
     );
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(text.matches("warning:").count(), 4, "{text}");
+    assert_eq!(text.matches("warning:").count(), 6, "{text}");
     for index in 0..4 {
         assert!(
             text.contains(&format!("denial_markers[{index}].message_regex")),
+            "{text}"
+        );
+    }
+    for key in ["status", "message_local"] {
+        assert!(
+            text.contains(&format!(
+                "denial_markers[5].structured_content_shape[{key:?}]"
+            )),
             "{text}"
         );
     }

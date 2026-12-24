@@ -319,6 +319,7 @@ mod tests {
             code: Some(-32001),
             message_regex: "(?i)^permission denied(?:$|:)".into(),
             data_shape: None,
+            structured_content_shape: None,
         }]
     }
     fn observation(reply: Result<PermissionReply>) -> Observation {
@@ -757,6 +758,110 @@ denial_markers:
         tap.feed(wire);
         inspection.take()
     }
+
+    fn structured_denial_markers() -> Vec<DenialMarker> {
+        rikyu_evals_core::principals::Principals::load(
+            r#"
+schema_version: '1.0'
+principals: []
+denial_markers:
+  - code: -32001
+    message_regex: '^permission denied$'
+    structured_content_shape:
+      code: '^-3200[12]$'
+      status: '403'
+      message_local: '^role lacks permission$'
+"#,
+        )
+        .unwrap()
+        .denial_markers
+    }
+
+    #[tokio::test]
+    async fn permission_tool_error_accepts_declared_structured_content() {
+        let result = json!({"isError":true,"content":[{"type":"text","text":"permission denied"}],
+            "structuredContent":{"status":403,"code":-32001,"message_local":"role lacks permission"}});
+        let session = memory_session(format!("\"result\":{result}"), true).await;
+        assert_eq!(
+            observation(
+                session
+                    .permission_call("fixture", json!({}), &structured_denial_markers(), &[])
+                    .await
+            ),
+            Observation::Denied
+        );
+        session.close().await.unwrap();
+    }
+
+    #[test]
+    fn permission_rpc_error_cannot_match_a_tool_shape_marker() {
+        let mut declared = structured_denial_markers();
+        declared[0].code = None;
+        for code in [401, -32001] {
+            let wire = json!({"jsonrpc":"2.0","id":7,"error":{
+                "code":code,"message":"permission denied"
+            }});
+            let bytes = serde_json::to_vec(&wire).unwrap();
+            let observed = observation(inspect_json(&bytes, &declared));
+            assert_eq!(observed, Observation::Invalid, "RPC error code {code}");
+            assert_eq!(
+                assess(Permission::Deny, &[observed]),
+                (rikyu_evals_core::Outcome::Invalid, "permission_unavailable")
+            );
+        }
+    }
+
+    #[test]
+    fn permission_tool_error_rejects_nonmatching_structured_content() {
+        let mut wire = json!({"jsonrpc":"2.0","id":7,"result":{"isError":true,
+            "content":[{"type":"text","text":"permission denied"}],
+            "structuredContent":{"status":403,"code":-32001,"message_local":"role lacks permission"}}});
+        let declared = structured_denial_markers();
+        let inspect = |wire: &Value, markers: &[DenialMarker]| {
+            observation(inspect_json(&serde_json::to_vec(wire).unwrap(), markers))
+        };
+        assert_eq!(inspect(&wire, &declared_markers()), Observation::Invalid);
+        let mut mixed = structured_denial_markers();
+        mixed[0].message_regex = "^forbidden$".into();
+        mixed.extend(declared_markers());
+        assert_eq!(inspect(&wire, &mixed), Observation::Invalid);
+        let mut no_code = structured_denial_markers();
+        no_code[0].code = None;
+        wire["result"]["structuredContent"]["code"] = json!("-32001");
+        assert_eq!(inspect(&wire, &no_code), Observation::Denied);
+        assert_eq!(inspect(&wire, &declared), Observation::Invalid);
+
+        for structured in [
+            json!({"status":403,"code":-32001,"message_local":"role lacks permission","extra":0}),
+            json!({"status":403,"code":-32001}),
+            json!({"status":403,"code":-32001,"message":"role lacks permission"}),
+            json!({"status":401,"code":-32001,"message_local":"role lacks permission"}),
+            json!({"status":403,"code":-32001,"message_local":"credentials expired"}),
+            json!({"status":1403,"code":-32001,"message_local":"role lacks permission"}),
+            json!({"status":403,"code":-32002,"message_local":"role lacks permission"}),
+            json!({"status":true,"code":-32001,"message_local":"role lacks permission"}),
+            json!({"status":null,"code":-32001,"message_local":"role lacks permission"}),
+            json!({"status":[403],"code":-32001,"message_local":"role lacks permission"}),
+            json!({"status":{"value":403},"code":-32001,"message_local":"role lacks permission"}),
+            Value::Null,
+        ] {
+            wire["result"]["structuredContent"] = structured;
+            assert_eq!(inspect(&wire, &declared), Observation::Invalid, "{wire}");
+        }
+        wire["result"]
+            .as_object_mut()
+            .unwrap()
+            .remove("structuredContent");
+        assert_eq!(inspect(&wire, &declared), Observation::Invalid);
+        assert_eq!(inspect(&wire, &declared_markers()), Observation::Denied);
+
+        let duplicate = br#"{"jsonrpc":"2.0","id":7,"result":{"isError":true,"content":[{"type":"text","text":"permission denied"}],"structuredContent":{"status":401,"st\u0061tus":403,"code":-32001,"message_local":"role lacks permission"}}}"#;
+        assert_eq!(
+            observation(inspect_json(duplicate, &declared)),
+            Observation::Invalid
+        );
+    }
+
     #[test]
     fn permission_allowlist_accepts_only_exact_shapes_and_full_matches() {
         let declared = declared_markers();

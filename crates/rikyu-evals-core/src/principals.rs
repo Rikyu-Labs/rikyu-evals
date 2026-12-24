@@ -35,6 +35,24 @@ impl Principals {
             "principals",
             raw.get("schema_version").and_then(|v| v.as_str()),
         )?;
+        // Serde also reads a struct from a sequence, which would bypass the named-key check below.
+        if raw["denial_markers"]
+            .as_array()
+            .is_some_and(|markers| markers.iter().any(|marker| !marker.is_object()))
+        {
+            return Err("principals: each denial marker must be a map".into());
+        }
+        // Check field presence before deserialization turns a null data_shape into None.
+        if raw["denial_markers"].as_array().is_some_and(|markers| {
+            markers.iter().any(|marker| {
+                marker.get("data_shape").is_some()
+                    && marker.get("structured_content_shape").is_some()
+            })
+        }) {
+            return Err(
+                "principals: data_shape and structured_content_shape cannot be combined".into(),
+            );
+        }
         let manifest: Self = serde_json::from_value(raw).map_err(|e| format!("principals: {e}"))?;
         for marker in &manifest.denial_markers {
             marker.validate()?;
@@ -116,7 +134,7 @@ pub struct ErrorMarker {
     #[serde(default)]
     pub message_regex: Option<String>,
 }
-/// A denial allowlist entry. Regexes match the entire message or data value.
+/// A denial allowlist entry. Regexes match entire messages and field values.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DenialMarker {
@@ -126,19 +144,39 @@ pub struct DenialMarker {
     /// Exact RPC error.data keys; values must be strings or numbers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_shape: Option<BTreeMap<String, String>>,
+    /// Tool-error-only marker with exact structuredContent keys and string or number values.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_structured_content_shape",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub structured_content_shape: Option<BTreeMap<String, String>>,
+}
+
+fn deserialize_structured_content_shape<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<BTreeMap<String, String>>, D::Error> {
+    match Option::<BTreeMap<_, _>>::deserialize(deserializer)? {
+        Some(shape) if !shape.is_empty() => Ok(Some(shape)),
+        _ => Err(serde::de::Error::custom(
+            "structured_content_shape must be a nonempty map",
+        )),
+    }
 }
 
 fn full_regex(pattern: &str) -> Result<regex::Regex, String> {
     if pattern.trim().is_empty() {
         return Err("denial regex must be nonempty".into());
     }
+    // An unbalanced pattern can close the wrapper early and bypass an anchor.
+    regex::Regex::new(pattern).map_err(|_| "invalid denial regex".to_owned())?;
     regex::Regex::new(&format!(r"\A(?:{pattern})\z")).map_err(|_| "invalid denial regex".into())
 }
 
 impl DenialMarker {
     fn validate(&self) -> Result<(), String> {
         full_regex(&self.message_regex)?;
-        if let Some(shape) = &self.data_shape {
+        for shape in self.data_shape.iter().chain(&self.structured_content_shape) {
             for pattern in shape.values() {
                 full_regex(pattern)?;
             }
@@ -152,22 +190,32 @@ impl DenialMarker {
         self.code.is_none_or(|expected| expected == code)
     }
     pub fn matches_data(&self, data: &serde_json::Value) -> bool {
-        let (Some(shape), Some(object)) = (&self.data_shape, data.as_object()) else {
-            return false;
-        };
-        object.len() == shape.len()
-            && shape.iter().all(|(key, pattern)| {
-                let Some(value) = object.get(key) else {
-                    return false;
-                };
-                let text = match value {
-                    serde_json::Value::String(text) => text.clone(),
-                    serde_json::Value::Number(number) => number.to_string(),
-                    _ => return false,
-                };
-                full_regex(pattern).is_ok_and(|regex| regex.is_match(&text))
-            })
+        matches_shape(self.data_shape.as_ref(), data)
     }
+    pub fn matches_structured_content(&self, structured: &serde_json::Value) -> bool {
+        matches_shape(self.structured_content_shape.as_ref(), structured)
+            && self
+                .code
+                .is_none_or(|code| structured["code"].as_i64() == Some(code))
+    }
+}
+
+fn matches_shape(shape: Option<&BTreeMap<String, String>>, value: &serde_json::Value) -> bool {
+    let (Some(shape), Some(object)) = (shape, value.as_object()) else {
+        return false;
+    };
+    object.len() == shape.len()
+        && shape.iter().all(|(key, pattern)| {
+            let Some(value) = object.get(key) else {
+                return false;
+            };
+            let text = match value {
+                serde_json::Value::String(text) => text.clone(),
+                serde_json::Value::Number(number) => number.to_string(),
+                _ => return false,
+            };
+            full_regex(pattern).is_ok_and(|regex| regex.is_match(&text))
+        })
 }
 pub type CredentialMarker = ErrorMarker;
 
@@ -213,6 +261,64 @@ pub fn authentication_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denial_marker_requires_a_nonempty_declared_structured_content_shape() {
+        let accepted: Vec<_> = ["", " null", " {}"]
+            .into_iter()
+            .filter(|shape| {
+                Principals::load(&format!(
+                    "schema_version: '1.0'\nprincipals: []\ndenial_markers:\n  - message_regex: denied\n    structured_content_shape:{shape}\n"
+                ))
+                .is_ok()
+            })
+            .collect();
+        assert!(
+            accepted.is_empty(),
+            "accepted shape declarations: {accepted:?}"
+        );
+    }
+
+    #[test]
+    fn denial_marker_rejects_positional_sequences() {
+        let error = Principals::load(
+            "schema_version: '1.0'\nprincipals: [{id: viewer, headers_env: VIEWER_HEADERS}]\ndenial_markers:\n  - [null, '^permission denied$', {status: '^403$'}, {reason: '^role$'}]\n",
+        )
+        .unwrap_err();
+        assert!(error.contains("must be a map"), "{error}");
+    }
+
+    #[test]
+    fn denial_marker_rejects_both_shape_fields() {
+        for data_shape in ["{status: '403'}", "null"] {
+            let manifest = Principals::load(&format!(
+                "schema_version: '1.0'\nprincipals: []\ndenial_markers:\n  - message_regex: denied\n    data_shape: {data_shape}\n    structured_content_shape: {{status: '403'}}\n"
+            ));
+            assert!(manifest.is_err(), "accepted both shapes: {manifest:?}");
+        }
+    }
+
+    #[test]
+    fn denial_marker_rejects_patterns_that_only_compile_when_wrapped() {
+        let pattern = "^denied)|(?:forbidden$";
+        let accepted: Vec<_> = [
+            format!("message_regex: '{pattern}'"),
+            format!("message_regex: denied, data_shape: {{reason: '{pattern}'}}"),
+            format!("message_regex: denied, structured_content_shape: {{reason: '{pattern}'}}"),
+        ]
+        .into_iter()
+        .filter(|marker| {
+            Principals::load(&format!(
+                "schema_version: '1.0'\nprincipals: []\ndenial_markers: [{{{marker}}}]"
+            ))
+            .is_ok()
+        })
+        .collect();
+        assert!(
+            accepted.is_empty(),
+            "accepted malformed patterns: {accepted:?}"
+        );
+    }
 
     #[test]
     fn default_credential_terms_are_case_insensitive_substrings() {

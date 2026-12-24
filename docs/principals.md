@@ -85,16 +85,22 @@ denial_markers:
     data_shape:
       reason: 'insufficient_scope'
       status: '403'
+  - message_regex: '^permission denied$'
+    structured_content_shape:
+      status: '^403$'
+      code: '^ROLE_REQUIRED$'
+      message_local: '^this action requires a higher role$'
 ```
 
-Markers are alternatives (OR). Within a marker, every supplied constraint must
-match (AND). `message_regex` is required and must match the **entire** decoded
-message, including any newlines. Regexes use Rust `regex` syntax and are wrapped
-in `\A(?:pattern)\z`; an unanchored pattern does not permit prefixes or suffixes.
-`code` optionally constrains the integer error code. A tool denial without
-`structuredContent` has no code to check; its text must match the same marker's
-message regex. Empty or invalid regexes, missing messages and unknown manifest
-fields are rejected before connecting.
+Markers are alternatives (OR). Within a marker, all constraints for the response
+shape must match (AND). `message_regex` is required and must match the **entire**
+decoded message, including any newlines. Regexes use Rust `regex` syntax and are
+validated individually before wrapping in `\A(?:pattern)\z` so they match the full
+value even without anchors.
+`code` optionally constrains the integer error code. Empty or invalid regexes,
+missing messages and unknown manifest fields are rejected before connecting.
+`structured_content_shape` must be a nonempty map when declared. A marker cannot
+declare both `structured_content_shape` and `data_shape`.
 
 The only accepted denial shapes are:
 
@@ -104,21 +110,26 @@ The only accepted denial shapes are:
    and the message a string matching the marker. If `data` is present (even null),
    that same marker must declare `data_shape`. Data must be an object with exactly
    the declared keys; each value must be a string or number matching its declared
-   regex in full. Numbers are matched using the JSON serialization of the parsed number. Boolean,
-   null, array and nested object values are rejected. Declaring a data shape permits
-   data; it does not require its presence.
+   regex in full. Numbers are matched using the JSON serialization of the parsed
+   number. Boolean, null, array and nested object values are rejected. The RPC
+   error may omit `data` even when the marker declares `data_shape`. A marker
+   with `structured_content_shape` cannot match an RPC error.
 2. **Tool error:** the JSON-RPC envelope has exactly `jsonrpc`, `id`, `result`.
    The result has exactly `content`, `isError`, or exactly those keys plus
    `structuredContent`, with `isError: true`. Content is exactly one text block
    with exactly `type: "text"` and `text`; its entire text matches the marker's
-   message regex. Optional structured content has exactly `code` and `message`,
-   matching the **same** marker. No code or message is extracted from embedded JSON,
-   joined text blocks, metadata or other nested fields.
+   message regex. A marker with `structured_content_shape` requires a
+   `structuredContent` object with exactly the declared keys. Values follow the
+   same string or number and full-match rules as `data_shape`. If the marker also
+   sets `code`, the object must contain a matching integer `code` that also
+   satisfies the shape's regex. Without `structured_content_shape`, the marker
+   accepts text-only errors or `structuredContent` with exactly an integer `code`
+   and a string `message` matching the **same** marker. Text-only errors have no
+   code to check. `data_shape` constrains only the `data` field of RPC errors.
 3. **Nothing else.** An extra key anywhere, including annotations on a text block,
-   empty/multiple content blocks, undeclared data, or a partial regex match makes
-   the error INVALID. Servers with richer denial payloads must declare supported
-   RPC data in `data_shape` or return one of the minimal shapes. Arbitrary richer
-   tool payloads are INVALID.
+   empty or multiple content blocks, undeclared data, or a partial regex match
+   makes the error INVALID. Only the specified response fields supply denial
+   evidence.
 
 Classification uses original response bytes **before SDK deserialization** and
 rejects duplicate JSON members at every object level, including equivalent escaped
@@ -142,17 +153,17 @@ credential_markers:
   - message_regex: '^IDENTITY_STALE$'
 ```
 
-These markers never establish or veto Denied. An exact allowlisted response is
-Denied regardless of credential terms; the manifest is the authority for accepted
-denial messages and data. This is a **manifest-trust limitation**: a broad marker
-such as `^permission denied .*$` admits `permission denied because credentials expired`
-as Denied, even though it describes a credential failure. `lint --principals FILE`
-warns when a denial `message_regex` is unanchored or contains `.*`; these warnings
-do not reject the manifest or change matching. Use narrow, permission-specific regexes.
-For example,
-`permission denied: invalid access token` does not match the full-message
-`permission denied` pattern above and is INVALID. There is no retry or assistant
-interaction during probes.
+These markers are diagnostic only. An exact allowlisted response is Denied
+regardless of credential terms. This is a **manifest-trust limitation**.
+A broad marker can admit an authentication failure if every part of the response
+matches. Use narrow, permission-specific patterns for the text and structured
+fields. For example, `status: 401` fails the `^403$` pattern in the tool shape
+above, even when the text matches. A JSON-RPC error with `code: 401` and matching
+text still needs its own applicable marker, even when HTTP succeeds.
+`lint --principals FILE` warns when a denial
+`message_regex` or `structured_content_shape` value is unanchored or contains
+`.*`. Warnings are advisory. There is no retry or assistant interaction during
+probes.
 
 | Expected | Observed | Verdict / reason |
 |---|---|---|
