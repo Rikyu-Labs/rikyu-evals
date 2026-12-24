@@ -460,9 +460,13 @@ fn denial_tool(value: &Value, marker: &rikyu_evals_core::principals::DenialMarke
         && content[0]["text"]
             .as_str()
             .is_some_and(|text| marker.matches_message(text))
-        && value
-            .get("structuredContent")
-            .is_none_or(|structured| denial_error(structured, marker))
+        && if marker.structured_content_shape.is_some() {
+            marker.matches_structured_content(&value["structuredContent"])
+        } else {
+            value
+                .get("structuredContent")
+                .is_none_or(|structured| denial_error(structured, marker))
+        }
 }
 
 /// This is the sole Denied path. Every part must match the SAME manifest marker.
@@ -483,6 +487,9 @@ fn permission_response(
         } else if exact_keys(wire, &["jsonrpc", "id", "error"]) {
             let error = &wire["error"];
             if markers.iter().any(|marker| {
+                if marker.structured_content_shape.is_some() {
+                    return false;
+                }
                 // data is optional, but its presence requires a declared exact shape.
                 if exact_keys(error, &["code", "message"]) {
                     denial_error(error, marker)

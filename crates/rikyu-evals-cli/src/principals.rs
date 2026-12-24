@@ -19,26 +19,38 @@ pub fn load(path: Option<&Path>) -> Result<Principals> {
 pub fn lint(manifest: &Principals) -> Vec<String> {
     let mut warnings = Vec::new();
     for (index, marker) in manifest.denial_markers.iter().enumerate() {
-        let mut pattern = marker.message_regex.as_str();
-        // Permit leading global flags, e.g. (?i)^permission denied$.
-        while let Some(rest) = pattern.strip_prefix("(?") {
-            let Some((flags, rest)) = rest.split_once(')') else {
-                break;
-            };
-            if flags.is_empty() || !flags.chars().all(|c| "imsUxRu-".contains(c)) {
-                break;
-            }
-            pattern = rest;
-        }
-        let anchored = (pattern.starts_with('^') || pattern.starts_with(r"\A"))
-            && (pattern.ends_with('$') || pattern.ends_with(r"\z"));
-        if !anchored || pattern.contains(".*") {
+        if broad_denial_regex(&marker.message_regex) {
             warnings.push(format!(
                 "warning: denial_markers[{index}].message_regex is unanchored or contains '.*'; use narrow, anchored permission messages because broad markers can admit credential failures"
             ));
         }
+        if let Some(shape) = &marker.structured_content_shape {
+            for (key, pattern) in shape {
+                if broad_denial_regex(pattern) {
+                    warnings.push(format!(
+                        "warning: denial_markers[{index}].structured_content_shape[{key:?}] is unanchored or contains '.*'. Use narrow, anchored permission patterns because broad markers can admit credential failures"
+                    ));
+                }
+            }
+        }
     }
     warnings
+}
+
+fn broad_denial_regex(mut pattern: &str) -> bool {
+    // Permit leading global flags, e.g. (?i)^permission denied$.
+    while let Some(rest) = pattern.strip_prefix("(?") {
+        let Some((flags, rest)) = rest.split_once(')') else {
+            break;
+        };
+        if flags.is_empty() || !flags.chars().all(|c| "imsUxRu-".contains(c)) {
+            break;
+        }
+        pattern = rest;
+    }
+    let anchored = (pattern.starts_with('^') || pattern.starts_with(r"\A"))
+        && (pattern.ends_with('$') || pattern.ends_with(r"\z"));
+    !anchored || pattern.contains(".*")
 }
 /// Header values never enter a serializable principal or report record.
 pub fn resolve(manifest: &Principals, path: &Path) -> Result<Vec<(String, Vec<String>)>> {

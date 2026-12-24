@@ -4,6 +4,13 @@ Notable changes to Rikyu Evals. Dates are merge dates on `main` (UTC+7). There i
 
 ## Unreleased
 
+### Added
+- Principals denial markers can declare a nonempty `structured_content_shape` to recognize tool errors by their exact `structuredContent` keys and full-match scalar regexes. These markers apply only to tool errors and cannot declare `data_shape`. Lint warns about broad patterns in the declared shape. See [principals and permission probes](docs/principals.md).
+
+### Fixed
+- Principals manifest loading rejects `message_regex` and `data_shape` patterns that are invalid on their own. This prevents unbalanced patterns from escaping the full-match wrapper and admitting partial matches.
+- Each denial marker must be a YAML map. A positional sequence is now a load error.
+
 ### 2026-11-30
 
 #### Added
